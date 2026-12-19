@@ -15,6 +15,9 @@ track/*
 .venv/
 .venv311/
 .idea/
+
+# 联网后端本地数据库
+server/data.db
 __pycache__/
 
 # claude
