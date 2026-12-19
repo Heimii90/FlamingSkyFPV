@@ -80,7 +80,7 @@ class TournamentScreen(Screen):
                     flags=imgui.WINDOW_NO_TITLE_BAR | imgui.WINDOW_NO_MOVE)
         imgui.text("赛事")
         if self._msg:
-            imgui.text_colored(self._tint(), self._msg)
+            imgui.text_colored(self._msg, *self._tint())
         imgui.separator()
 
         imgui.columns(2, "赛事布局")
@@ -104,7 +104,7 @@ class TournamentScreen(Screen):
             imgui.separator()
             imgui.text("排行榜")
             if not self.entries:
-                imgui.text_colored(0.7, 0.7, 0.7, 1.0, "暂无成绩")
+                imgui.text_colored("暂无成绩", 0.7, 0.7, 0.7, 1.0)
             for e in self.entries:
                 laps = "+".join("%.2f" % float(x) for x in e.get("lap_times", []))
                 line = "%2d. %s  %.2fs" % (
@@ -131,13 +131,13 @@ class TournamentScreen(Screen):
     def _render_submit(self):
         sub = getattr(self.app, "last_submission", None)
         if sub is None:
-            imgui.text_colored(0.7, 0.7, 0.7, 1.0,
-                               "完成一场竞速后，可在此上报成绩")
+            imgui.text_colored("完成一场竞速后，可在此上报成绩",
+                               0.7, 0.7, 0.7, 1.0)
             return
         imgui.text("待上报：%.2fs（%s）" %
                    (sub.total_time, sub.track_name or "未知赛道"))
         if not self.net.logged_in:
-            imgui.text_colored(1.0, 0.7, 0.3, 1.0, "请先登录账户")
+            imgui.text_colored("请先登录账户", 1.0, 0.7, 0.3, 1.0)
         if self._can_submit():
             if imgui.button("上报成绩到本赛事", u(220), u(40)):
                 self._busy = True

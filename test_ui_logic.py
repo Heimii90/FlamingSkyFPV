@@ -82,8 +82,12 @@ class FakeImGui(types.ModuleType):
     def text_wrapped(self, s):
         self.texts.append(str(s))
 
-    def text_colored(self, *args):
-        self.texts.append(str(args[-1]))
+    def text_colored(self, text, r, g, b, a=1.0):
+        # 严格匹配 pyimgui 2.0 真实签名 text_colored(text, r, g, b, a)，
+        # 参数顺序写错会像真实 imgui 一样立刻抛错，避免桩掩盖渲染层 bug
+        for v in (r, g, b, a):
+            assert isinstance(v, (int, float)), "text_colored 颜色参数必须是数值"
+        self.texts.append(str(text))
 
     def button(self, label, w=0, h=0):
         self.buttons.append(label)

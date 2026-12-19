@@ -64,9 +64,9 @@ class AccountScreen(Screen):
         imgui.begin("##account",
                     flags=imgui.WINDOW_NO_TITLE_BAR | imgui.WINDOW_NO_MOVE)
         imgui.text("账户")
-        imgui.text_colored(self._tint(), self._msg)
+        imgui.text_colored(self._msg, *self._tint())
         if self.net.is_mock:
-            imgui.text_colored(*self._demo_tint(), "演示模式：数据仅存本机内存，重启即失效")
+            imgui.text_colored("演示模式：数据仅存本机内存，重启即失效", *self._demo_tint())
         imgui.separator()
 
         if self.net.logged_in:
