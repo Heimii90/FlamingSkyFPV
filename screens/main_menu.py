@@ -42,6 +42,12 @@ class MainMenuScreen(Screen):
         if imgui.button("遥控通道设置", u(220), u(50)):
             from .rc_setup import RCSetupScreen
             self.app.switch(RCSetupScreen())
+        if imgui.button("赛事", u(220), u(50)):
+            from .tournament import TournamentScreen
+            self.app.switch(TournamentScreen())
+        if imgui.button("账户", u(220), u(50)):
+            from .account import AccountScreen
+            self.app.switch(AccountScreen())
         if imgui.button("退出", u(220), u(50)):
             pygame.event.post(pygame.event.Event(pygame.QUIT))
         imgui.end_group()

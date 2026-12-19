@@ -37,6 +37,7 @@ def main():
     finally:
         app.save_all()
         app.msp_server.stop()  # 退出显式停服：释放端口可重绑（未启动时幂等空操作）
+        app.net.shutdown()     # 联网后台线程停止（幂等）
         logging.getLogger(__name__).info("FlamingSkyFPV exiting")
 
 

@@ -13,6 +13,7 @@ track/*
 
 # 环境文件
 .venv/
+.venv311/
 .idea/
 __pycache__/
 

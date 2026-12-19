@@ -27,6 +27,7 @@ from input.channels import NullInput
 from input.joystick import JoystickInput
 from msp.handlers import make_identity_handlers
 from msp.server import VfcServer
+from net import NetClient                  # 联网层（账户/赛事/成绩），后台线程 + 每帧 drain
 from screens.flight import FlightScreen   # _msp_state 的 isinstance 判定（app → screens 单向合法）
 from debug_frame_log import FrameLogger, frame_log_enabled  # 卡顿记录仪（FLAME_STUTTER_LOG 门控）
 import ui_scale   # UI 等比缩放（布局像素换算 u()、字号档 font_px、样式表缩放）
@@ -178,6 +179,10 @@ class App:
     """全局唯一应用对象：窗口、配置、输入、场景列表与当前 Screen"""
     def __init__(self):
         self.store = ConfigStore(CONFIG_DIR)
+        # 联网层：构造即起后台线程；每帧 run() drain，退出 save_all 附近 shutdown
+        self.net = NetClient(CONFIG_DIR)
+        # 最近一场完赛成绩（FlightScreen finish 写入，赛事页上报后清空）
+        self.last_submission = None
         self.settings = self.store.load("settings", Settings)
         # 二期多预设接线（App 生命周期三步）：一期 drone.json 存量档先迁移为
         # 默认机预设；预设目录空 → 自动建默认机；current_drone_id 失效（旧档
@@ -722,6 +727,7 @@ class App:
             # MSP 请求分派（Task 16）：accept 新连接 + 取空队列应答；
             # 服务器未启动直返，不阻塞主循环
             self.msp_server.drain()
+            self.net.drain()   # 联网结果回主线程（callback 安全碰 UI/App 状态）
             if self._flog: self._flog.mark("inp")
 
             self.screen.update(dt)

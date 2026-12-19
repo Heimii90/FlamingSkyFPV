@@ -910,6 +910,25 @@ class FlightScreen(Screen):
             log.info("race dq: %s", ev["reason"])
             self._dq_t0 = self._flight_time_s
             self._dq_reason = f"取消资格：{ev['reason']}"
+        elif ev["type"] == "finish":
+            # 完赛成绩写入 App 待上报槽（不在此直接联网——上报是赛事页的用户
+            # 主动操作，且需在后台线程进行）。上报成功/失败由 NetClient 回调。
+            try:
+                from net.models import Submission
+                t = self._track
+                sub = Submission(
+                    track_id=t.dir.name if t and t.dir else "",
+                    track_name=t.name if t else "",
+                    total_time=float(ev["total"]),
+                    lap_times=[float(x) for x in self._race.lap_times],
+                    drone_preset=getattr(getattr(self.app, "settings", None),
+                                         "current_drone_id", ""),
+                )
+                self.app.last_submission = sub
+                log.info("race finished, submission ready: %.3fs / %s",
+                         sub.total_time, sub.track_name)
+            except Exception:
+                log.exception("failed to build race submission")
 
     def _check_dq_timeout(self):
         """判罚红条到时自动复位（用户 2026-11-29 改定）：DQ_BAR_SECS 仿真秒后
