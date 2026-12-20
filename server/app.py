@@ -265,7 +265,11 @@ class CloudBaseStore:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urlrequest.Request(url, data=data, headers=headers, method=method)
         try:
-            with urlrequest.urlopen(req, timeout=self.TIMEOUT) as resp:
+            # 绕过 HTTP_PROXY/HTTPS_PROXY：某些部署或本地代理会改写 Authorization 头，
+            # 导致 API Key 被判为 INVALID_CREDENTIALS（401）。云托管容器通常无代理，
+            # 显式禁用可保证各环境行为一致。
+            opener = urlrequest.build_opener(urlrequest.ProxyHandler({}))
+            with opener.open(req, timeout=self.TIMEOUT) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else []
         except urlerror.HTTPError as e:
