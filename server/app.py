@@ -1,6 +1,7 @@
 """FlamingSkyFPV 联网后端（第一期：账户 + 异步榜单赛事）。
 
-技术栈：FastAPI（HTTP 层）+ sqlite3 / PostgreSQL（持久化）+ hashlib PBKDF2（密码）。
+技术栈：FastAPI（HTTP 层）+ SQLite / CloudBase PostgreSQL HTTP API（持久化）
++ hashlib PBKDF2（密码）。
 为什么不用 WorkBuddy 云服务：那是给平台内 web/小程序用的，靠 publishableKey
 + 浏览器 Origin 校验；本项目是独立分发的桌面 exe，无 Origin，故自建轻量服务。
 
@@ -20,44 +21,54 @@ API 契约（与 net/provider.py 顶部注释一致）：
 
 数据库后端（DB_BACKEND，默认 sqlite）：
 - sqlite：本地开发/联调，文件 server/data.db，不入库。
-- postgres：云上（腾讯云 CloudBase 云数据库 PostgreSQL / 任意 PG）。
-  连接信息二选一：
-    DATABASE_URL（或 PG_DSN）完整连接串
-    或分项：PG_HOST / PG_PORT / PG_USER / PG_PASSWORD / PG_DATABASE / PG_SSLMODE
-  两个后端共用同一套业务 SQL（统一写 ?，PG 分支自动转 %s）。
+- cloudbase：腾讯云开发 PG 模式的 PostgreSQL，走 PostgREST HTTP API。
+  环境变量：
+    CLOUDBASE_ENV_ID  环境 ID（如 flamingsky-d2gtib94a51d22307）
+    CLOUDBASE_API_KEY 服务端 API Key（管理员级，Bearer 传入）
+    CLOUDBASE_BASE_URL 可选，覆盖默认 https://<envId>.api.tcloudbasegateway.com/v1/rdb/rest
+  为什么走 HTTP API 而不是 psycopg 直连：体验版控制台不提供标准连接串，
+  且平台设计为 SDK/API 代理访问；HTTP API 只需 env ID + API Key，最稳。
+  注意：REST API 无法执行 DDL，表需在控制台 SQL 编辑器建好（见 schema.sql）。
 
 安全约束：
 - 密码 PBKDF2-HMAC-SHA256 加盐（12 万次迭代），明文不落库、不进日志。
-- token secrets.token_urlsafe(32)，仅存 sessions 表；日志不打印 token。
+- token secrets.token_urlsafe(32)，仅存 sessions 表；日志不打印 token / API Key。
 - 成绩校验：total_time > 0、lap_times 为数字列表；反作弊（replay_hash）
   属第二期，服务端当前仅做基本合理性检查，README 已注明客户端数据不可信。
 """
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
 from typing import Any, Optional
+from urllib import error as urlerror
+from urllib import parse as urlparse
+from urllib import request as urlrequest
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+
+log = logging.getLogger(__name__)
 
 # ---- 路径与常量 ----
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "data.db")
 PBKDF2_ROUNDS = 120_000
 
-# 数据库后端：默认 sqlite（本地开发/联调）；DB_BACKEND=postgres 时连云数据库。
+# 数据库后端：默认 sqlite（本地开发/联调）；DB_BACKEND=cloudbase 走云端 HTTP API。
 DB_BACKEND = os.environ.get("DB_BACKEND", "sqlite").strip().lower()
-IS_PG = DB_BACKEND in ("postgres", "postgresql", "pg")
+IS_CLOUDBASE = DB_BACKEND in ("cloudbase", "http", "httpapi", "rest")
 
-# 占位符：sqlite 用 ?，PostgreSQL 用 %s。业务 SQL 统一写 ?，适配层负责转换。
-if IS_PG:
-    import psycopg
-    from psycopg.rows import dict_row
+# CloudBase 连接配置
+CLOUDBASE_ENV_ID = os.environ.get("CLOUDBASE_ENV_ID", "").strip()
+CLOUDBASE_API_KEY = os.environ.get("CLOUDBASE_API_KEY", "").strip()
+CLOUDBASE_BASE_URL = os.environ.get("CLOUDBASE_BASE_URL", "").strip().rstrip("/")
+REST_BASE = (CLOUDBASE_BASE_URL
+             or f"https://{CLOUDBASE_ENV_ID}.api.tcloudbasegateway.com/v1/rdb/rest")
 
 app = FastAPI(title="FlamingSkyFPV Backend", version="0.1.0")
 app.add_middleware(
@@ -69,8 +80,7 @@ app.add_middleware(
 )
 
 
-# ---- 数据库 ----
-# 建表 SQL：两种后端各一份，差异只在类型/自增/索引语法。
+# ---- 本地 SQLite 建表 ----
 SCHEMA_SQLITE = """
 CREATE TABLE IF NOT EXISTS users (
     id          TEXT PRIMARY KEY,
@@ -107,175 +117,224 @@ CREATE TABLE IF NOT EXISTS entries (
     submitted_at  REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
-"""
+""".strip()
 
-SCHEMA_POSTGRES = """
-CREATE TABLE IF NOT EXISTS users (
-    id          VARCHAR(64) PRIMARY KEY,
-    username    VARCHAR(128) NOT NULL UNIQUE,
-    password    VARCHAR(256) NOT NULL,
-    nickname    VARCHAR(256) NOT NULL,
-    created_at  DOUBLE PRECISION NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    token       VARCHAR(128) PRIMARY KEY,
-    user_id     VARCHAR(64) NOT NULL,
-    created_at  DOUBLE PRECISION NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tournaments (
-    id          VARCHAR(128) PRIMARY KEY,
-    name        VARCHAR(256) NOT NULL,
-    track_id    VARCHAR(128) NOT NULL DEFAULT '',
-    track_name  VARCHAR(256) NOT NULL DEFAULT '',
-    laps        INTEGER NOT NULL DEFAULT 3,
-    status      VARCHAR(32) NOT NULL DEFAULT 'upcoming',
-    start_at    DOUBLE PRECISION NOT NULL DEFAULT 0,
-    end_at      DOUBLE PRECISION NOT NULL DEFAULT 0,
-    description TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS entries (
-    id            BIGSERIAL PRIMARY KEY,
-    tournament_id VARCHAR(128) NOT NULL,
-    user_id       VARCHAR(64) NOT NULL,
-    username      VARCHAR(128) NOT NULL,
-    nickname      VARCHAR(256) NOT NULL,
-    total_time    DOUBLE PRECISION NOT NULL,
-    lap_times     TEXT NOT NULL,
-    drone_preset  VARCHAR(128) NOT NULL DEFAULT '',
-    submitted_at  DOUBLE PRECISION NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
-"""
+DEMO_TOURNAMENTS = [
+    ("demo-spring", "春季花飞公开赛", "", "任意赛道", 3, "ongoing",
+     "演示赛事：任意赛道上传成绩即可上榜。", -86400, 7 * 86400),
+    ("demo-timing", "计时挑战赛", "", "任意赛道", 1, "upcoming",
+     "演示赛事：单圈计时。", 3 * 86400, 10 * 86400),
+]
 
 
-class _Result:
-    """统一结果对象：让 psycopg 分支也支持 .fetchone()/.fetchall() 链式调用。"""
-    __slots__ = ("_rows",)
+# ================= 数据访问层（Store）=================
+# 两个后端实现同一组方法；业务 API 只依赖这些方法，不碰 SQL/HTTP 细节。
 
-    def __init__(self, rows):
-        self._rows = rows
+class SqliteStore:
+    """本地 SQLite 实现。"""
 
-    def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-    def fetchall(self):
-        return list(self._rows)
-
-
-class DBConn:
-    """统一连接包装：sqlite 与 postgres 都暴露 execute(sql_with_?) 接口。
-
-    - 占位符：业务 SQL 统一写 ?,pg 分支自动转 %s。
-    - 结果行：sqlite3.Row 与 psycopg dict_row 都支持 row["col"] 和 dict(row)。
-    """
-
-    def __init__(self, raw):
-        self._raw = raw
-        if IS_PG:
-            self._cur = raw.cursor(row_factory=dict_row)
-        else:
-            raw.row_factory = sqlite3.Row
-            self._cur = raw.cursor()
-
-    def _sql(self, sql: str) -> str:
-        return sql.replace("?", "%s") if IS_PG else sql
-
-    def execute(self, sql, params=()):
-        self._cur.execute(self._sql(sql), params)
-        if IS_PG:
-            # psycopg 对无结果集的语句 description 为 None，取 fetchall 会报错
-            rows = list(self._cur.fetchall()) if self._cur.description else []
-            return _Result(rows)
-        return self._cur
-
-    def executemany(self, sql, seq):
-        return self._cur.executemany(self._sql(sql), seq)
-
-    def commit(self):
-        return self._raw.commit()
-
-    def close(self):
+    def __init__(self):
+        con = sqlite3.connect(DB_PATH)
         try:
-            self._cur.close()
+            for stmt in SCHEMA_SQLITE.split(";"):
+                stmt = stmt.strip()
+                if stmt:
+                    con.execute(stmt)
+            now = time.time()
+            con.executemany(
+                "INSERT OR IGNORE INTO tournaments "
+                "(id,name,track_id,track_name,laps,status,start_at,end_at,description) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                [(tid, name, track, tname, laps, status, now + s, now + e, desc)
+                 for (tid, name, track, tname, laps, status, desc, s, e)
+                 in DEMO_TOURNAMENTS])
+            con.commit()
         finally:
-            self._raw.close()
+            con.close()
+
+    def _connect(self):
+        con = sqlite3.connect(DB_PATH)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def _one(self, sql, params=()):
+        con = self._connect()
+        try:
+            row = con.execute(sql, params).fetchone()
+            return dict(row) if row else None
+        finally:
+            con.close()
+
+    def _all(self, sql, params=()):
+        con = self._connect()
+        try:
+            return [dict(r) for r in con.execute(sql, params).fetchall()]
+        finally:
+            con.close()
+
+    def _exec(self, sql, params=()):
+        con = self._connect()
+        try:
+            con.execute(sql, params)
+            con.commit()
+        finally:
+            con.close()
+
+    def get_user_by_username(self, username):
+        return self._one("SELECT * FROM users WHERE username=?", (username,))
+
+    def get_user_by_id(self, uid):
+        return self._one("SELECT * FROM users WHERE id=?", (uid,))
+
+    def create_user(self, uid, username, password, nickname, created_at):
+        self._exec(
+            "INSERT INTO users (id,username,password,nickname,created_at) "
+            "VALUES (?,?,?,?,?)", (uid, username, password, nickname, created_at))
+
+    def create_session(self, token, user_id, created_at):
+        self._exec(
+            "INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)",
+            (token, user_id, created_at))
+
+    def get_user_by_token(self, token):
+        if not token:
+            return None
+        return self._one(
+            "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token=?", (token,))
+
+    def delete_session(self, token):
+        self._exec("DELETE FROM sessions WHERE token=?", (token,))
+
+    def list_tournaments(self):
+        return self._all(
+            "SELECT id,name,track_id,track_name,laps,status,start_at,end_at,description "
+            "FROM tournaments ORDER BY start_at")
+
+    def get_tournament(self, tid):
+        return self._one("SELECT 1 AS ok FROM tournaments WHERE id=?", (tid,))
+
+    def list_entries(self, tid):
+        return self._all(
+            "SELECT user_id,username,nickname,total_time,lap_times,submitted_at "
+            "FROM entries WHERE tournament_id=? ORDER BY total_time ASC", (tid,))
+
+    def create_entry(self, tid, user, total, laps_json, drone, submitted_at):
+        self._exec(
+            "INSERT INTO entries (tournament_id,user_id,username,nickname,"
+            "total_time,lap_times,drone_preset,submitted_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (tid, user["id"], user["username"], user["nickname"], total,
+             laps_json, drone, submitted_at))
 
 
-def _raw_connect():
-    if IS_PG:
-        dsn = os.environ.get("DATABASE_URL") or os.environ.get("PG_DSN")
-        if dsn:
-            return psycopg.connect(dsn, autocommit=False)
-        return psycopg.connect(
-            host=os.environ.get("PG_HOST", "127.0.0.1"),
-            port=int(os.environ.get("PG_PORT", "5432")),
-            user=os.environ.get("PG_USER", "postgres"),
-            password=os.environ.get("PG_PASSWORD", ""),
-            dbname=os.environ.get("PG_DATABASE", "flamingsky"),
-            sslmode=os.environ.get("PG_SSLMODE", "prefer"),
-            autocommit=False,
-        )
-    return sqlite3.connect(DB_PATH)
+class CloudBaseStore:
+    """腾讯云开发 PG 模式 PostgreSQL 的 PostgREST HTTP API 实现。"""
+
+    SELECT_USER = "select=id,username,password,nickname,created_at"
+    SELECT_PUB_USER = "select=id,username,nickname,created_at"
+    SELECT_TOURNAMENT = ("select=id,name,track_id,track_name,laps,status,"
+                         "start_at,end_at,description")
+    SELECT_ENTRY = ("select=user_id,username,nickname,total_time,lap_times,submitted_at")
+    TIMEOUT = 12
+
+    def __init__(self):
+        if not CLOUDBASE_ENV_ID and not CLOUDBASE_BASE_URL:
+            raise RuntimeError(
+                "DB_BACKEND=cloudbase 需要 CLOUDBASE_ENV_ID 或 CLOUDBASE_BASE_URL")
+        if not CLOUDBASE_API_KEY:
+            raise RuntimeError("DB_BACKEND=cloudbase 需要 CLOUDBASE_API_KEY")
+        # 连通性探测：表不存在时给出明确提示，但不阻止容器启动（否则平台反复重启）
+        try:
+            self.request("GET", "tournaments", "select=id&limit=1")
+        except Exception as e:  # noqa: BLE001
+            log.warning("CloudBase 数据库探测失败，请确认已在 SQL 编辑器执行建表脚本: %s", e)
+
+    def request(self, method, table, query="", body=None, prefer=None):
+        url = f"{REST_BASE}/{table}"
+        if query:
+            url += "?" + query
+        headers = {
+            "Authorization": "Bearer " + CLOUDBASE_API_KEY,
+            "Content-Type": "application/json",
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+        data = None
+        if body is not None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urlrequest.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlrequest.urlopen(req, timeout=self.TIMEOUT) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else []
+        except urlerror.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError("CloudBase HTTP %s: %s" % (e.code, detail)) from e
+        except urlerror.URLError as e:
+            raise RuntimeError("CloudBase 网络错误: %s" % e.reason) from e
+
+    @staticmethod
+    def _eq(col, value):
+        return "%s=eq.%s" % (col, urlparse.quote(str(value), safe=""))
+
+    def get_user_by_username(self, username):
+        q = self.SELECT_USER + "&" + self._eq("username", username) + "&limit=1"
+        rows = self.request("GET", "users", q)
+        return rows[0] if rows else None
+
+    def get_user_by_id(self, uid):
+        q = self.SELECT_USER + "&" + self._eq("id", uid) + "&limit=1"
+        rows = self.request("GET", "users", q)
+        return rows[0] if rows else None
+
+    def create_user(self, uid, username, password, nickname, created_at):
+        self.request("POST", "users", body={
+            "id": uid, "username": username, "password": password,
+            "nickname": nickname, "created_at": created_at,
+        })
+
+    def create_session(self, token, user_id, created_at):
+        self.request("POST", "sessions", body={
+            "token": token, "user_id": user_id, "created_at": created_at,
+        })
+
+    def get_user_by_token(self, token):
+        if not token:
+            return None
+        q = "select=user_id&" + self._eq("token", token) + "&limit=1"
+        rows = self.request("GET", "sessions", q)
+        if not rows:
+            return None
+        return self.get_user_by_id(rows[0]["user_id"])
+
+    def delete_session(self, token):
+        self.request("DELETE", "sessions", self._eq("token", token))
+
+    def list_tournaments(self):
+        q = self.SELECT_TOURNAMENT + "&order=start_at.asc"
+        return self.request("GET", "tournaments", q)
+
+    def get_tournament(self, tid):
+        q = "select=id&" + self._eq("id", tid) + "&limit=1"
+        rows = self.request("GET", "tournaments", q)
+        return rows[0] if rows else None
+
+    def list_entries(self, tid):
+        q = self.SELECT_ENTRY + "&" + self._eq("tournament_id", tid) + "&order=total_time.asc"
+        return self.request("GET", "entries", q)
+
+    def create_entry(self, tid, user, total, laps_json, drone, submitted_at):
+        self.request("POST", "entries", body={
+            "tournament_id": tid, "user_id": user["id"],
+            "username": user["username"], "nickname": user["nickname"],
+            "total_time": total, "lap_times": laps_json,
+            "drone_preset": drone, "submitted_at": submitted_at,
+        })
 
 
-def init_db():
-    # 云数据库有「自动暂停」机制，冷启动唤醒的那几秒可能连不上，
-    # 这里带重试，避免容器启动即失败（容器崩了平台会反复重启，形成死循环）。
-    if IS_PG:
-        import logging
-        last_err = None
-        for attempt in range(10):
-            try:
-                con = DBConn(_raw_connect())
-                break
-            except Exception as e:  # noqa: BLE001 - 启动期任何连接异常都重试
-                last_err = e
-                logging.getLogger(__name__).warning(
-                    "PostgreSQL 连接失败（第 %d/10 次），2 秒后重试: %s", attempt + 1, e)
-                time.sleep(2)
-        else:
-            raise RuntimeError("PostgreSQL 连接失败，重试 10 次后放弃") from last_err
-    else:
-        con = DBConn(_raw_connect())
-    try:
-        script = SCHEMA_POSTGRES if IS_PG else SCHEMA_SQLITE
-        for stmt in script.split(";"):
-            stmt = stmt.strip()
-            if stmt:
-                con.execute(stmt)
-        # 内置演示赛事（与 MockProvider 一致），幂等插入
-        now = time.time()
-        seed = [
-            ("demo-spring", "春季花飞公开赛", "", "任意赛道", 3, "ongoing",
-             now - 86400, now + 7 * 86400,
-             "演示赛事：任意赛道上传成绩即可上榜。"),
-            ("demo-timing", "计时挑战赛", "", "任意赛道", 1, "upcoming",
-             now + 3 * 86400, now + 10 * 86400,
-             "演示赛事：单圈计时。"),
-        ]
-        cols = ("(id,name,track_id,track_name,laps,status,start_at,end_at,description) "
-                "VALUES (?,?,?,?,?,?,?,?,?)")
-        if IS_PG:
-            # PostgreSQL 用 ON CONFLICT 做幂等；sqlite 用 OR IGNORE
-            seed_sql = "INSERT INTO tournaments " + cols + " ON CONFLICT (id) DO NOTHING"
-        else:
-            seed_sql = "INSERT OR IGNORE INTO tournaments " + cols
-        con.executemany(seed_sql, seed)
-        con.commit()
-    finally:
-        con.close()
-
-
-@contextmanager
-def db():
-    con = DBConn(_raw_connect())
-    try:
-        yield con
-    finally:
-        con.close()
-
-
-init_db()
+# 单例 Store：模块加载时初始化一次（SQLite 在建表，CloudBase 在探测连通性）
+store = CloudBaseStore() if IS_CLOUDBASE else SqliteStore()
 
 
 # ---- 密码工具 ----
@@ -299,21 +358,10 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 # ---- token / 用户 ----
-def new_token(con: DBConn, user_id: str) -> str:
+def new_token(user_id: str) -> str:
     token = secrets.token_urlsafe(32)
-    con.execute("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)",
-                (token, user_id, time.time()))
-    con.commit()
+    store.create_session(token, user_id, time.time())
     return token
-
-
-def user_from_token(con: DBConn, token: str) -> Optional[Any]:
-    if not token:
-        return None
-    row = con.execute(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id "
-        "WHERE s.token=?", (token,)).fetchone()
-    return row
 
 
 def user_dict(row: Any) -> dict:
@@ -336,14 +384,14 @@ def bearer(authorization: Optional[str]) -> str:
     return ""
 
 
-def require_user(con: DBConn, authorization: Optional[str]) -> Any:
-    row = user_from_token(con, bearer(authorization))
+def require_user(authorization: Optional[str]) -> Any:
+    row = store.get_user_by_token(bearer(authorization))
     if row is None:
         raise HTTPException(status_code=401, detail="请先登录后再操作")
     return row
 
 
-# ---- 请求体解析（兼容 pydantic 缺失的极简场景，这里用 FastAPI 标准 Request）----
+# ---- 请求体解析 ----
 async def body_json(request: Request) -> dict:
     try:
         data = await request.json()
@@ -365,18 +413,12 @@ async def register(request: Request):
         raise HTTPException(status_code=400, detail="用户名至少 2 个字符")
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="密码至少 6 位")
-    with db() as con:
-        if con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
-            raise HTTPException(status_code=409, detail="用户名已存在")
-        uid = "u_" + secrets.token_hex(8)
-        con.execute(
-            "INSERT INTO users (id,username,password,nickname,created_at) "
-            "VALUES (?,?,?,?,?)",
-            (uid, username, hash_password(password), nickname, time.time()))
-        con.commit()
-        token = new_token(con, uid)
-        row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        return {"token": token, "user": user_dict(row)}
+    if store.get_user_by_username(username):
+        raise HTTPException(status_code=409, detail="用户名已存在")
+    uid = "u_" + secrets.token_hex(8)
+    store.create_user(uid, username, hash_password(password), nickname, time.time())
+    token = new_token(uid)
+    return {"token": token, "user": user_dict(store.get_user_by_id(uid))}
 
 
 @app.post("/auth/login")
@@ -384,91 +426,71 @@ async def login(request: Request):
     data = await body_json(request)
     username = str(data.get("username", "")).strip()
     password = str(data.get("password", ""))
-    with db() as con:
-        row = con.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
-        if row is None or not verify_password(password, row["password"]):
-            raise HTTPException(status_code=401, detail="用户名或密码错误")
-        token = new_token(con, row["id"])
-        return {"token": token, "user": user_dict(row)}
+    row = store.get_user_by_username(username)
+    if row is None or not verify_password(password, row["password"]):
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    token = new_token(row["id"])
+    return {"token": token, "user": user_dict(row)}
 
 
 @app.post("/auth/logout")
 async def logout(authorization: Optional[str] = Header(None)):
-    with db() as con:
-        token = bearer(authorization)
-        if token:
-            con.execute("DELETE FROM sessions WHERE token=?", (token,))
-            con.commit()
+    token = bearer(authorization)
+    if token:
+        store.delete_session(token)
     return {}
 
 
 @app.get("/account")
 async def account(authorization: Optional[str] = Header(None)):
-    with db() as con:
-        row = require_user(con, authorization)
-        return {"user": user_dict(row)}
+    return {"user": user_dict(require_user(authorization))}
 
 
 @app.get("/tournaments")
 async def tournaments():
-    with db() as con:
-        rows = con.execute(
-            "SELECT id,name,track_id,track_name,laps,status,start_at,end_at,description "
-            "FROM tournaments ORDER BY start_at").fetchall()
-        return {"tournaments": [dict(r) for r in rows]}
+    return {"tournaments": store.list_tournaments()}
 
 
 @app.get("/tournaments/{tid}/leaderboard")
 async def leaderboard(tid: str):
-    with db() as con:
-        rows = con.execute(
-            "SELECT user_id,username,nickname,total_time,lap_times,submitted_at "
-            "FROM entries WHERE tournament_id=? ORDER BY total_time ASC", (tid,)
-        ).fetchall()
-        entries = []
-        for i, r in enumerate(rows, 1):
-            d = dict(r)
-            try:
-                d["lap_times"] = json.loads(d["lap_times"])
-            except (ValueError, TypeError):
-                d["lap_times"] = []
-            d["rank"] = i
-            entries.append(d)
-        return {"entries": entries}
+    entries = []
+    for i, r in enumerate(store.list_entries(tid), 1):
+        d = dict(r)
+        try:
+            d["lap_times"] = json.loads(d["lap_times"])
+        except (ValueError, TypeError):
+            d["lap_times"] = []
+        d["rank"] = i
+        entries.append(d)
+    return {"entries": entries}
 
 
 @app.post("/tournaments/{tid}/entries")
 async def submit(tid: str, request: Request,
                  authorization: Optional[str] = Header(None)):
-    with db() as con:
-        user = require_user(con, authorization)
-        if not con.execute("SELECT 1 FROM tournaments WHERE id=?", (tid,)).fetchone():
-            raise HTTPException(status_code=404, detail="赛事不存在")
-        data = await body_json(request)
-        sub = data.get("submission") or {}
-        try:
-            total = float(sub.get("total_time", 0))
-        except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail="成绩格式无效")
-        if total <= 0:
-            raise HTTPException(status_code=400, detail="成绩无效")
-        laps = sub.get("lap_times", [])
-        if not isinstance(laps, list):
-            raise HTTPException(status_code=400, detail="圈速格式无效")
-        try:
-            laps = [float(x) for x in laps]
-        except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail="圈速格式无效")
-        con.execute(
-            "INSERT INTO entries (tournament_id,user_id,username,nickname,"
-            "total_time,lap_times,drone_preset,submitted_at) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            (tid, user["id"], user["username"], user["nickname"], total,
-             json.dumps(laps), str(sub.get("drone_preset", "")), time.time()))
-        con.commit()
-        return {"entry": sub, "msg": "成绩已提交"}
+    user = require_user(authorization)
+    if not store.get_tournament(tid):
+        raise HTTPException(status_code=404, detail="赛事不存在")
+    data = await body_json(request)
+    sub = data.get("submission") or {}
+    try:
+        total = float(sub.get("total_time", 0))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="成绩格式无效")
+    if total <= 0:
+        raise HTTPException(status_code=400, detail="成绩无效")
+    laps = sub.get("lap_times", [])
+    if not isinstance(laps, list):
+        raise HTTPException(status_code=400, detail="圈速格式无效")
+    try:
+        laps = [float(x) for x in laps]
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="圈速格式无效")
+    store.create_entry(tid, user, total, json.dumps(laps),
+                       str(sub.get("drone_preset", "")), time.time())
+    return {"entry": sub, "msg": "成绩已提交"}
 
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "ts": time.time()}
+    return {"ok": True, "ts": time.time(), "backend": DB_BACKEND}
