@@ -132,7 +132,7 @@ tcb cloudrun deploy --port 8080
 
 ```json
 {
-  "base_url": "https://flamingsky-backend-xxxx.ap-shanghai.app.tcloudbase.com"
+  "base_url": "https://flamingsky-backend-369326-12-1566447923.sh.run.tcloudbase.com"
 }
 ```
 

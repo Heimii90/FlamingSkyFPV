@@ -24,9 +24,13 @@
 
 ```json
 {
-  "base_url": "https://你的服务域名/api"
+  "base_url": "https://你的服务域名"
 }
 ```
+
+`RestProvider` 是 `base_url + path` 直接拼接（如 `/tournaments`），**不要带 `/api`
+之类的后缀**，除非后端真的把接口挂在该前缀下。当前线上部署的地址见
+`server/CLOUDBASE.md`。
 
 填了 `base_url` 即自动改用 `RestProvider`，走标准库 HTTPS + Bearer token。
 
