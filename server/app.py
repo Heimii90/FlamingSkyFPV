@@ -43,6 +43,20 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "data.db")
 PBKDF2_ROUNDS = 120_000
 
+# 数据库后端：默认 sqlite（本地开发/联调）；DB_BACKEND=mysql 时连云数据库。
+# 云上（腾讯云 CloudBase 云托管）通过环境变量注入连接信息：
+#   DB_BACKEND=mysql
+#   MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE
+DB_BACKEND = os.environ.get("DB_BACKEND", "sqlite").strip().lower()
+IS_MYSQL = DB_BACKEND == "mysql"
+
+# 占位符：sqlite 用 ?，mysql 用 %s。业务 SQL 统一写 ?，适配层负责转换。
+PH = "%s" if IS_MYSQL else "?"
+
+if IS_MYSQL:
+    import pymysql
+    import pymysql.cursors
+
 app = FastAPI(title="FlamingSkyFPV Backend", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
@@ -54,46 +68,180 @@ app.add_middleware(
 
 
 # ---- 数据库 ----
+# 建表 SQL：两种后端各一份，差异只在类型/自增/索引语法。
+SCHEMA_SQLITE = """
+CREATE TABLE IF NOT EXISTS users (
+    id          TEXT PRIMARY KEY,
+    username    TEXT NOT NULL UNIQUE,
+    password    TEXT NOT NULL,
+    nickname    TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token       TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tournaments (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    track_id    TEXT NOT NULL DEFAULT '',
+    track_name  TEXT NOT NULL DEFAULT '',
+    laps        INTEGER NOT NULL DEFAULT 3,
+    status      TEXT NOT NULL DEFAULT 'upcoming',
+    start_at    REAL NOT NULL DEFAULT 0,
+    end_at      REAL NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS entries (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    tournament_id TEXT NOT NULL,
+    user_id       TEXT NOT NULL,
+    username      TEXT NOT NULL,
+    nickname      TEXT NOT NULL,
+    total_time    REAL NOT NULL,
+    lap_times     TEXT NOT NULL,
+    drone_preset  TEXT NOT NULL DEFAULT '',
+    submitted_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
+"""
+
+SCHEMA_MYSQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id          VARCHAR(64) PRIMARY KEY,
+    username    VARCHAR(128) NOT NULL UNIQUE,
+    password    VARCHAR(256) NOT NULL,
+    nickname    VARCHAR(256) NOT NULL,
+    created_at  DOUBLE NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS sessions (
+    token       VARCHAR(128) PRIMARY KEY,
+    user_id     VARCHAR(64) NOT NULL,
+    created_at  DOUBLE NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS tournaments (
+    id          VARCHAR(128) PRIMARY KEY,
+    name        VARCHAR(256) NOT NULL,
+    track_id    VARCHAR(128) NOT NULL DEFAULT '',
+    track_name  VARCHAR(256) NOT NULL DEFAULT '',
+    laps        INT NOT NULL DEFAULT 3,
+    status      VARCHAR(32) NOT NULL DEFAULT 'upcoming',
+    start_at    DOUBLE NOT NULL DEFAULT 0,
+    end_at      DOUBLE NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT ''
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS entries (
+    id            INT AUTO_INCREMENT PRIMARY KEY,
+    tournament_id VARCHAR(128) NOT NULL,
+    user_id       VARCHAR(64) NOT NULL,
+    username      VARCHAR(128) NOT NULL,
+    nickname      VARCHAR(256) NOT NULL,
+    total_time    DOUBLE NOT NULL,
+    lap_times     TEXT NOT NULL,
+    drone_preset  VARCHAR(128) NOT NULL DEFAULT '',
+    submitted_at  DOUBLE NOT NULL,
+    INDEX idx_entries_tid (tournament_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+"""
+
+
+class _Result:
+    """统一结果对象：让 mysql 分支也支持 .fetchone()/.fetchall() 链式调用。"""
+    __slots__ = ("_rows",)
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class DBConn:
+    """统一连接包装：sqlite 与 mysql 都暴露 execute(sql_with_?) 接口。
+
+    - 占位符：业务 SQL 统一写 ?,mysql 分支自动转 %s。
+    - 结果行：sqlite3.Row 与 mysql dict 都支持 row["col"] 和 dict(row)。
+    """
+
+    def __init__(self, raw):
+        self._raw = raw
+        if IS_MYSQL:
+            self._cur = raw.cursor()
+        else:
+            raw.row_factory = sqlite3.Row
+            self._cur = raw.cursor()
+
+    def _sql(self, sql: str) -> str:
+        return sql.replace("?", "%s") if IS_MYSQL else sql
+
+    def execute(self, sql, params=()):
+        self._cur.execute(self._sql(sql), params)
+        if IS_MYSQL:
+            desc = self._cur.description
+            if desc:
+                cols = [d[0] for d in desc]
+                rows = [dict(zip(cols, r)) for r in self._cur.fetchall()]
+            else:
+                rows = []
+            return _Result(rows)
+        return self._cur
+
+    def executemany(self, sql, seq):
+        return self._cur.executemany(self._sql(sql), seq)
+
+    def commit(self):
+        return self._raw.commit()
+
+    def close(self):
+        try:
+            self._cur.close()
+        finally:
+            self._raw.close()
+
+
+def _raw_connect():
+    if IS_MYSQL:
+        return pymysql.connect(
+            host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
+            port=int(os.environ.get("MYSQL_PORT", "3306")),
+            user=os.environ.get("MYSQL_USER", "root"),
+            password=os.environ.get("MYSQL_PASSWORD", ""),
+            database=os.environ.get("MYSQL_DATABASE", "flamingsky"),
+            charset="utf8mb4",
+            autocommit=False,
+        )
+    return sqlite3.connect(DB_PATH)
+
+
 def init_db():
-    con = sqlite3.connect(DB_PATH)
+    # CloudBase MySQL 有「自动暂停」机制，冷启动唤醒的那几秒可能连不上，
+    # 这里带重试，避免容器启动即失败（容器崩了平台会反复重启，形成死循环）。
+    if IS_MYSQL:
+        import logging
+        last_err = None
+        for attempt in range(10):
+            try:
+                con = DBConn(_raw_connect())
+                break
+            except Exception as e:  # noqa: BLE001 - 启动期任何连接异常都重试
+                last_err = e
+                logging.getLogger(__name__).warning(
+                    "MySQL 连接失败（第 %d/10 次），2 秒后重试: %s", attempt + 1, e)
+                time.sleep(2)
+        else:
+            raise RuntimeError("MySQL 连接失败，重试 10 次后放弃") from last_err
+    else:
+        con = DBConn(_raw_connect())
     try:
-        con.executescript("""
-        CREATE TABLE IF NOT EXISTS users (
-            id          TEXT PRIMARY KEY,
-            username    TEXT NOT NULL UNIQUE,
-            password    TEXT NOT NULL,      -- "salt$hash" 十六进制
-            nickname    TEXT NOT NULL,
-            created_at  REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS sessions (
-            token       TEXT PRIMARY KEY,
-            user_id     TEXT NOT NULL,
-            created_at  REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS tournaments (
-            id          TEXT PRIMARY KEY,
-            name        TEXT NOT NULL,
-            track_id    TEXT NOT NULL DEFAULT '',
-            track_name  TEXT NOT NULL DEFAULT '',
-            laps        INTEGER NOT NULL DEFAULT 3,
-            status      TEXT NOT NULL DEFAULT 'upcoming',
-            start_at    REAL NOT NULL DEFAULT 0,
-            end_at      REAL NOT NULL DEFAULT 0,
-            description TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS entries (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            tournament_id TEXT NOT NULL,
-            user_id       TEXT NOT NULL,
-            username      TEXT NOT NULL,
-            nickname      TEXT NOT NULL,
-            total_time    REAL NOT NULL,
-            lap_times     TEXT NOT NULL,     -- JSON 数组字符串
-            drone_preset  TEXT NOT NULL DEFAULT '',
-            submitted_at  REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
-        """)
+        script = SCHEMA_MYSQL if IS_MYSQL else SCHEMA_SQLITE
+        for stmt in script.split(";"):
+            stmt = stmt.strip()
+            if stmt:
+                con.execute(stmt)
         # 内置演示赛事（与 MockProvider 一致），幂等插入
         now = time.time()
         seed = [
@@ -104,8 +252,9 @@ def init_db():
              now + 3 * 86400, now + 10 * 86400,
              "演示赛事：单圈计时。"),
         ]
+        ignore = "INSERT IGNORE" if IS_MYSQL else "INSERT OR IGNORE"
         con.executemany(
-            "INSERT OR IGNORE INTO tournaments "
+            ignore + " INTO tournaments "
             "(id,name,track_id,track_name,laps,status,start_at,end_at,description) "
             "VALUES (?,?,?,?,?,?,?,?,?)", seed)
         con.commit()
@@ -115,8 +264,7 @@ def init_db():
 
 @contextmanager
 def db():
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
+    con = DBConn(_raw_connect())
     try:
         yield con
     finally:

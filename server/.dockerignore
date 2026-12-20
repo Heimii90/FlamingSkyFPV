@@ -1,0 +1,11 @@
+# 绝不把本地 SQLite 数据和测试脚本打进镜像（云上用 MySQL）
+data.db
+*.db
+e2e_test.py
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.env
+README.md
+CLOUDBASE.md

@@ -40,13 +40,16 @@ python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
 - 表：`users`（密码 PBKDF2 加盐）、`sessions`（token）、`tournaments`、`entries`。
 - `data.db` 已加入 `.gitignore`，不会入库；删除它即清空所有账户与成绩。
 
-## 部署到云（后续）
+## 部署到云
 
-1. 云主机装 Python 3.10+，安装 requirements.txt。
-2. 用 gunicorn/systemd 或 `uvicorn --host 0.0.0.0 --port 8000` 启动，前面套 Nginx + HTTPS。
-3. 客户端 `config/net.json` 的 `base_url` 改成 `https://你的域名`。
-4. 生产环境建议：把 SQLite 换成 PostgreSQL、给 `entries` 加唯一约束防重复提交、
-   启用服务端反作弊校验（`Submission.replay_hash` 字段已预留）。
+- **腾讯云 CloudBase（云托管 + MySQL）**：完整步骤见 [CLOUDBASE.md](CLOUDBASE.md)。
+  代码已内置 MySQL 适配层，配 `DB_BACKEND=mysql` + 5 个 `MYSQL_*` 环境变量即切换，
+  `Dockerfile` 已备好。
+- **通用云主机**：装 Python 3.10+，安装 requirements.txt，用
+  `uvicorn --host 0.0.0.0 --port 8000` 启动，前面套 Nginx + HTTPS，
+  客户端 `config/net.json` 的 `base_url` 改成 `https://你的域名`。
+- 生产建议：给 `entries` 加唯一约束防重复提交、启用服务端反作弊
+  （`Submission.replay_hash` 字段已预留）。
 
 ## 安全说明
 
