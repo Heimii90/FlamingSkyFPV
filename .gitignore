@@ -43,4 +43,7 @@ project/
 
 # 图标
 icon.ico
+
+# 部署用敏感临时文件（API Key / 环境变量，绝不入库）
 .apikey.tmp
+.envjson.tmp

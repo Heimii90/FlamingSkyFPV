@@ -12,6 +12,23 @@
 
 ---
 
+## 当前线上部署（已验证通过，2026-12-20）
+
+| 项 | 值 |
+|---|---|
+| 环境名 / ID | `flamingsky` / `flamingsky-d2gtib94a51d22307` |
+| 云托管服务 | `flamingsky-backend`（Git 仓库部署，分支 `feature/network`） |
+| 公网地址 | `https://flamingsky-backend-369326-12-1566447923.sh.run.tcloudbase.com` |
+| 构建配置 | 目标目录 `server`，Dockerfile `server/Dockerfile`，端口 80 → **8080** |
+| 环境变量 | `DB_BACKEND=cloudbase`、`CLOUDBASE_ENV_ID`、`CLOUDBASE_API_KEY`（只存云端，不入库） |
+| 验证 | `/health` 返回 `backend=cloudbase`；`/tournaments` 返回 2 条演示赛事；公网 e2e 8/8 全绿 |
+
+**客户端直接填这个地址**即可联网（见步骤 6）。API Key 明文只在创建时显示一次，
+当前未保存到任何文件；若遗失，去控制台「API Key 配置」重新创建并更新服务环境变量。
+以后 `git push myfork feature/network` 会自动触发云托管重新构建部署。
+
+---
+
 ## 架构与改造点
 
 - 后端代码 `server/app.py` 内置**双数据访问层**：不配 `DB_BACKEND` 就是
