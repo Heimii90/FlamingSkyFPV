@@ -42,9 +42,9 @@ python -m uvicorn server.app:app --host 127.0.0.1 --port 8000
 
 ## 部署到云
 
-- **腾讯云 CloudBase（云托管 + MySQL）**：完整步骤见 [CLOUDBASE.md](CLOUDBASE.md)。
-  代码已内置 MySQL 适配层，配 `DB_BACKEND=mysql` + 5 个 `MYSQL_*` 环境变量即切换，
-  `Dockerfile` 已备好。
+- **腾讯云 CloudBase（云托管 + PostgreSQL）**：完整步骤见 [CLOUDBASE.md](CLOUDBASE.md)。
+  代码已内置 PostgreSQL 适配层，配 `DB_BACKEND=postgres` + `DATABASE_URL`
+  （或 6 个 `PG_*` 环境变量）即切换，`Dockerfile` 已备好。
 - **通用云主机**：装 Python 3.10+，安装 requirements.txt，用
   `uvicorn --host 0.0.0.0 --port 8000` 启动，前面套 Nginx + HTTPS，
   客户端 `config/net.json` 的 `base_url` 改成 `https://你的域名`。

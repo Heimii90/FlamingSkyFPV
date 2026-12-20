@@ -1,6 +1,6 @@
 """FlamingSkyFPV 联网后端（第一期：账户 + 异步榜单赛事）。
 
-技术栈：FastAPI（HTTP 层）+ 标准库 sqlite3（持久化）+ hashlib PBKDF2（密码）。
+技术栈：FastAPI（HTTP 层）+ sqlite3 / PostgreSQL（持久化）+ hashlib PBKDF2（密码）。
 为什么不用 WorkBuddy 云服务：那是给平台内 web/小程序用的，靠 publishableKey
 + 浏览器 Origin 校验；本项目是独立分发的桌面 exe，无 Origin，故自建轻量服务。
 
@@ -18,12 +18,19 @@ API 契约（与 net/provider.py 顶部注释一致）：
     GET  /tournaments/{id}/leaderboard                    -> {entries:[...]}
     POST /tournaments/{id}/entries {submission} (Bearer)  -> {entry,msg}
 
+数据库后端（DB_BACKEND，默认 sqlite）：
+- sqlite：本地开发/联调，文件 server/data.db，不入库。
+- postgres：云上（腾讯云 CloudBase 云数据库 PostgreSQL / 任意 PG）。
+  连接信息二选一：
+    DATABASE_URL（或 PG_DSN）完整连接串
+    或分项：PG_HOST / PG_PORT / PG_USER / PG_PASSWORD / PG_DATABASE / PG_SSLMODE
+  两个后端共用同一套业务 SQL（统一写 ?，PG 分支自动转 %s）。
+
 安全约束：
 - 密码 PBKDF2-HMAC-SHA256 加盐（12 万次迭代），明文不落库、不进日志。
 - token secrets.token_urlsafe(32)，仅存 sessions 表；日志不打印 token。
 - 成绩校验：total_time > 0、lap_times 为数字列表；反作弊（replay_hash）
   属第二期，服务端当前仅做基本合理性检查，README 已注明客户端数据不可信。
-- 数据库文件 server/data.db 由 .gitignore 排除，不入库。
 """
 import hashlib
 import hmac
@@ -33,7 +40,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,19 +50,14 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "data.db")
 PBKDF2_ROUNDS = 120_000
 
-# 数据库后端：默认 sqlite（本地开发/联调）；DB_BACKEND=mysql 时连云数据库。
-# 云上（腾讯云 CloudBase 云托管）通过环境变量注入连接信息：
-#   DB_BACKEND=mysql
-#   MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE
+# 数据库后端：默认 sqlite（本地开发/联调）；DB_BACKEND=postgres 时连云数据库。
 DB_BACKEND = os.environ.get("DB_BACKEND", "sqlite").strip().lower()
-IS_MYSQL = DB_BACKEND == "mysql"
+IS_PG = DB_BACKEND in ("postgres", "postgresql", "pg")
 
-# 占位符：sqlite 用 ?，mysql 用 %s。业务 SQL 统一写 ?，适配层负责转换。
-PH = "%s" if IS_MYSQL else "?"
-
-if IS_MYSQL:
-    import pymysql
-    import pymysql.cursors
+# 占位符：sqlite 用 ?，PostgreSQL 用 %s。业务 SQL 统一写 ?，适配层负责转换。
+if IS_PG:
+    import psycopg
+    from psycopg.rows import dict_row
 
 app = FastAPI(title="FlamingSkyFPV Backend", version="0.1.0")
 app.add_middleware(
@@ -107,47 +109,47 @@ CREATE TABLE IF NOT EXISTS entries (
 CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
 """
 
-SCHEMA_MYSQL = """
+SCHEMA_POSTGRES = """
 CREATE TABLE IF NOT EXISTS users (
     id          VARCHAR(64) PRIMARY KEY,
     username    VARCHAR(128) NOT NULL UNIQUE,
     password    VARCHAR(256) NOT NULL,
     nickname    VARCHAR(256) NOT NULL,
-    created_at  DOUBLE NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    created_at  DOUBLE PRECISION NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token       VARCHAR(128) PRIMARY KEY,
     user_id     VARCHAR(64) NOT NULL,
-    created_at  DOUBLE NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    created_at  DOUBLE PRECISION NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tournaments (
     id          VARCHAR(128) PRIMARY KEY,
     name        VARCHAR(256) NOT NULL,
     track_id    VARCHAR(128) NOT NULL DEFAULT '',
     track_name  VARCHAR(256) NOT NULL DEFAULT '',
-    laps        INT NOT NULL DEFAULT 3,
+    laps        INTEGER NOT NULL DEFAULT 3,
     status      VARCHAR(32) NOT NULL DEFAULT 'upcoming',
-    start_at    DOUBLE NOT NULL DEFAULT 0,
-    end_at      DOUBLE NOT NULL DEFAULT 0,
+    start_at    DOUBLE PRECISION NOT NULL DEFAULT 0,
+    end_at      DOUBLE PRECISION NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT ''
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
 CREATE TABLE IF NOT EXISTS entries (
-    id            INT AUTO_INCREMENT PRIMARY KEY,
+    id            BIGSERIAL PRIMARY KEY,
     tournament_id VARCHAR(128) NOT NULL,
     user_id       VARCHAR(64) NOT NULL,
     username      VARCHAR(128) NOT NULL,
     nickname      VARCHAR(256) NOT NULL,
-    total_time    DOUBLE NOT NULL,
+    total_time    DOUBLE PRECISION NOT NULL,
     lap_times     TEXT NOT NULL,
     drone_preset  VARCHAR(128) NOT NULL DEFAULT '',
-    submitted_at  DOUBLE NOT NULL,
-    INDEX idx_entries_tid (tournament_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    submitted_at  DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_entries_tid ON entries(tournament_id);
 """
 
 
 class _Result:
-    """统一结果对象：让 mysql 分支也支持 .fetchone()/.fetchall() 链式调用。"""
+    """统一结果对象：让 psycopg 分支也支持 .fetchone()/.fetchall() 链式调用。"""
     __slots__ = ("_rows",)
 
     def __init__(self, rows):
@@ -161,32 +163,28 @@ class _Result:
 
 
 class DBConn:
-    """统一连接包装：sqlite 与 mysql 都暴露 execute(sql_with_?) 接口。
+    """统一连接包装：sqlite 与 postgres 都暴露 execute(sql_with_?) 接口。
 
-    - 占位符：业务 SQL 统一写 ?,mysql 分支自动转 %s。
-    - 结果行：sqlite3.Row 与 mysql dict 都支持 row["col"] 和 dict(row)。
+    - 占位符：业务 SQL 统一写 ?,pg 分支自动转 %s。
+    - 结果行：sqlite3.Row 与 psycopg dict_row 都支持 row["col"] 和 dict(row)。
     """
 
     def __init__(self, raw):
         self._raw = raw
-        if IS_MYSQL:
-            self._cur = raw.cursor()
+        if IS_PG:
+            self._cur = raw.cursor(row_factory=dict_row)
         else:
             raw.row_factory = sqlite3.Row
             self._cur = raw.cursor()
 
     def _sql(self, sql: str) -> str:
-        return sql.replace("?", "%s") if IS_MYSQL else sql
+        return sql.replace("?", "%s") if IS_PG else sql
 
     def execute(self, sql, params=()):
         self._cur.execute(self._sql(sql), params)
-        if IS_MYSQL:
-            desc = self._cur.description
-            if desc:
-                cols = [d[0] for d in desc]
-                rows = [dict(zip(cols, r)) for r in self._cur.fetchall()]
-            else:
-                rows = []
+        if IS_PG:
+            # psycopg 对无结果集的语句 description 为 None，取 fetchall 会报错
+            rows = list(self._cur.fetchall()) if self._cur.description else []
             return _Result(rows)
         return self._cur
 
@@ -204,23 +202,26 @@ class DBConn:
 
 
 def _raw_connect():
-    if IS_MYSQL:
-        return pymysql.connect(
-            host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
-            port=int(os.environ.get("MYSQL_PORT", "3306")),
-            user=os.environ.get("MYSQL_USER", "root"),
-            password=os.environ.get("MYSQL_PASSWORD", ""),
-            database=os.environ.get("MYSQL_DATABASE", "flamingsky"),
-            charset="utf8mb4",
+    if IS_PG:
+        dsn = os.environ.get("DATABASE_URL") or os.environ.get("PG_DSN")
+        if dsn:
+            return psycopg.connect(dsn, autocommit=False)
+        return psycopg.connect(
+            host=os.environ.get("PG_HOST", "127.0.0.1"),
+            port=int(os.environ.get("PG_PORT", "5432")),
+            user=os.environ.get("PG_USER", "postgres"),
+            password=os.environ.get("PG_PASSWORD", ""),
+            dbname=os.environ.get("PG_DATABASE", "flamingsky"),
+            sslmode=os.environ.get("PG_SSLMODE", "prefer"),
             autocommit=False,
         )
     return sqlite3.connect(DB_PATH)
 
 
 def init_db():
-    # CloudBase MySQL 有「自动暂停」机制，冷启动唤醒的那几秒可能连不上，
+    # 云数据库有「自动暂停」机制，冷启动唤醒的那几秒可能连不上，
     # 这里带重试，避免容器启动即失败（容器崩了平台会反复重启，形成死循环）。
-    if IS_MYSQL:
+    if IS_PG:
         import logging
         last_err = None
         for attempt in range(10):
@@ -230,14 +231,14 @@ def init_db():
             except Exception as e:  # noqa: BLE001 - 启动期任何连接异常都重试
                 last_err = e
                 logging.getLogger(__name__).warning(
-                    "MySQL 连接失败（第 %d/10 次），2 秒后重试: %s", attempt + 1, e)
+                    "PostgreSQL 连接失败（第 %d/10 次），2 秒后重试: %s", attempt + 1, e)
                 time.sleep(2)
         else:
-            raise RuntimeError("MySQL 连接失败，重试 10 次后放弃") from last_err
+            raise RuntimeError("PostgreSQL 连接失败，重试 10 次后放弃") from last_err
     else:
         con = DBConn(_raw_connect())
     try:
-        script = SCHEMA_MYSQL if IS_MYSQL else SCHEMA_SQLITE
+        script = SCHEMA_POSTGRES if IS_PG else SCHEMA_SQLITE
         for stmt in script.split(";"):
             stmt = stmt.strip()
             if stmt:
@@ -252,11 +253,14 @@ def init_db():
              now + 3 * 86400, now + 10 * 86400,
              "演示赛事：单圈计时。"),
         ]
-        ignore = "INSERT IGNORE" if IS_MYSQL else "INSERT OR IGNORE"
-        con.executemany(
-            ignore + " INTO tournaments "
-            "(id,name,track_id,track_name,laps,status,start_at,end_at,description) "
-            "VALUES (?,?,?,?,?,?,?,?,?)", seed)
+        cols = ("(id,name,track_id,track_name,laps,status,start_at,end_at,description) "
+                "VALUES (?,?,?,?,?,?,?,?,?)")
+        if IS_PG:
+            # PostgreSQL 用 ON CONFLICT 做幂等；sqlite 用 OR IGNORE
+            seed_sql = "INSERT INTO tournaments " + cols + " ON CONFLICT (id) DO NOTHING"
+        else:
+            seed_sql = "INSERT OR IGNORE INTO tournaments " + cols
+        con.executemany(seed_sql, seed)
         con.commit()
     finally:
         con.close()
@@ -295,7 +299,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 # ---- token / 用户 ----
-def new_token(con: sqlite3.Connection, user_id: str) -> str:
+def new_token(con: DBConn, user_id: str) -> str:
     token = secrets.token_urlsafe(32)
     con.execute("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)",
                 (token, user_id, time.time()))
@@ -303,7 +307,7 @@ def new_token(con: sqlite3.Connection, user_id: str) -> str:
     return token
 
 
-def user_from_token(con: sqlite3.Connection, token: str) -> Optional[sqlite3.Row]:
+def user_from_token(con: DBConn, token: str) -> Optional[Any]:
     if not token:
         return None
     row = con.execute(
@@ -312,7 +316,7 @@ def user_from_token(con: sqlite3.Connection, token: str) -> Optional[sqlite3.Row
     return row
 
 
-def user_dict(row: sqlite3.Row) -> dict:
+def user_dict(row: Any) -> dict:
     return {
         "id": row["id"],
         "username": row["username"],
@@ -332,7 +336,7 @@ def bearer(authorization: Optional[str]) -> str:
     return ""
 
 
-def require_user(con: sqlite3.Connection, authorization: Optional[str]) -> sqlite3.Row:
+def require_user(con: DBConn, authorization: Optional[str]) -> Any:
     row = user_from_token(con, bearer(authorization))
     if row is None:
         raise HTTPException(status_code=401, detail="请先登录后再操作")
