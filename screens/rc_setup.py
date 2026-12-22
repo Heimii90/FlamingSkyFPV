@@ -21,6 +21,20 @@ CHANNEL_CN = {"throttle": "油门", "yaw": "偏航", "roll": "横滚", "pitch": 
 AUX_KEYS = ("aux1", "aux2", "aux3", "aux4")
 
 
+def _center_current_window():
+    """在 begin() 内调用：把当前窗口按真实尺寸在视口内水平/垂直居中。
+
+    主窗口高度取 0 自适应（有无手柄、字号档位都会改变内容高度），只能在
+    begin 之后拿到 get_window_size() 再定位；同时每帧覆盖 imgui.ini 记忆的
+    旧 Pos，保证每次进入都稳定居中，不会被拉回左上角。
+    """
+    io = imgui.get_io()
+    w, h = imgui.get_window_size()
+    x = max(0.0, (io.display_size.x - w) / 2.0)
+    y = max(0.0, (io.display_size.y - h) / 2.0)
+    imgui.set_window_position(x, y, imgui.ALWAYS)
+
+
 # 行列位与演示图几何常量（imgui 坐标系 y 向下；主通道行与 AUX 行共用列位）
 _COL_BTN = 90     # 第 2 列：主通道绑定按钮 / AUX 类型下拉 x 偏移
 _COL_PREV = 240   # 第 3 列：主通道预览 / AUX 编号按钮 x 偏移
@@ -80,9 +94,9 @@ class RCSetupScreen(Screen):
         if self._wizard is not None:
             self._render_wizard()
             return
-        imgui.set_next_window_position(u(30), u(30))
         imgui.set_next_window_size(u(560), 0)
         imgui.begin("遥控通道设置", flags=imgui.WINDOW_NO_COLLAPSE)
+        _center_current_window()
         # 每帧只读一次输入（顶部提示区与各通道行预览共用）
         ch = self.app.rc_input.read(self._dt)
         devs = joystick_devices()
@@ -386,6 +400,7 @@ class RCSetupScreen(Screen):
         win_h = u(600) if wz["stage"] == "verify" else u(380)
         imgui.set_next_window_size(u(500), win_h)
         imgui.begin("配置向导", flags=imgui.WINDOW_NO_COLLAPSE)
+        _center_current_window()
         if wz["stage"] == "mode":
             imgui.text("你的遥控是哪种模式？")
             for m in MODE_STICKS:
