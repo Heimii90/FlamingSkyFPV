@@ -42,16 +42,26 @@ def _bezier(p0, p1, p2, p3, t):
             a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1])
 
 
-def _text_w(text, sc):
-    """当前字体的真实文本宽度（display 像素），用于精确居中。"""
+def _text_size(text, sc):
+    """当前字体的真实文本宽高（display 像素），用于精确水平/垂直居中。"""
     try:
-        w, _ = imgui.calc_text_size(text)
-        if w > 0:
-            return float(w)
+        w, h = imgui.calc_text_size(text)
+        if w > 0 and h > 0:
+            return float(w), float(h)
     except Exception:
         pass
     px = min(48.0, 24.0 * sc)
-    return sum(px if ord(ch) > 127 else px * 0.55 for ch in text)
+    return sum(px if ord(ch) > 127 else px * 0.55 for ch in text), px
+
+
+def _text_w(text, sc):
+    return _text_size(text, sc)[0]
+
+
+def _centered_y(center_y, text_h):
+    """按字体真实高度计算 add_text 的 y：ImGui 字形相对行顶有约 5%
+    的 ascender 留白，扣除后视觉中心与容器中心重合。"""
+    return center_y - text_h / 2 - text_h * 0.05
 
 
 class MainMenuScreen(Screen):
@@ -301,10 +311,11 @@ class MainMenuScreen(Screen):
         px, py = x + 30, y + bh / 2 + off
         dl.add_triangle_filled(px, py - 9, px + 15, py, px, py + 9,
                                theme.u32("bg_lighter", 0.95))
-        # 文字
-        tw = bh * 0.42
-        dl.add_text(x + 60, y + bh / 2 - tw / 2 + off,
-                    theme.u32("bg_lighter", 1.0), "开始飞行")
+        # 文字（按真实字高上下居中）
+        label = "开始飞行"
+        _, th = _text_size(label, 1.0)
+        dl.add_text(x + 60, _centered_y(y + bh / 2, th) + off,
+                    theme.u32("bg_lighter", 1.0), label)
         # 右箭头用几何线条绘制（字体缺少 → 字形会显示成 ?）
         ax, ay = x + bw - 36, y + bh / 2 + off
         acol = theme.u32("bg_lighter", 0.9)
@@ -319,7 +330,9 @@ class MainMenuScreen(Screen):
         dl.add_rect_filled(x, y, x + bw, y + bh, fill, bh / 2)
         dl.add_rect(x, y, x + bw, y + bh, col, bh / 2, 0, 1.0)
         label = "登录"
-        tx = x + bw / 2 - _text_w(label, sc) / 2
+        tw, th = _text_size(label, sc)
+        tx = x + bw / 2 - tw / 2
+        ty = _centered_y(y + bh / 2, th)
         # 人形图标（头圆 + 肩部半圆），贴文字左侧
         ix, iy = tx - 16 * sc, y + bh / 2
         dl.add_circle(ix, iy - 4 * sc, 3.2 * sc, col, 12, 1.4)
@@ -327,7 +340,7 @@ class MainMenuScreen(Screen):
                      iy + 5 * sc + 5.0 * sc * math.sin(_TAU * i / 16.0))
                     for i in range(9)]   # 下半圆
         dl.add_polyline(shoulder, col, flags=imgui.DRAW_NONE, thickness=1.4)
-        dl.add_text(tx, y + bh / 2 - 7 * sc, col, label)
+        dl.add_text(tx, ty, col, label)
 
     def _draw_menu_toggle(self, dl, x, y, bw, bh, hovered, opened, sc=1.0):
         """右上角「功能菜单」入口（收纳原版全部功能，主界面仍只突出开始飞行）。"""
@@ -339,13 +352,15 @@ class MainMenuScreen(Screen):
         dl.add_rect_filled(x, y, x + bw, y + bh, fill, bh / 2)
         dl.add_rect(x, y, x + bw, y + bh, border, bh / 2, 0, 1.2)
         label = "功能菜单"
-        tx = x + bw / 2 - _text_w(label, sc) / 2
+        tw, th = _text_size(label, sc)
+        tx = x + bw / 2 - tw / 2
+        ty = _centered_y(y + bh / 2, th)
         # 三横线图标（避免依赖字体中的特殊符号），贴文字左侧
         ix, iy = tx - 20 * sc, y + bh / 2
         for off in (-5.0, 0.0, 5.0):
             dl.add_line(ix, iy + off * sc, ix + 12 * sc, iy + off * sc,
                         border, 1.6)
-        dl.add_text(tx, y + bh / 2 - 7 * sc, theme.u32("text"), label)
+        dl.add_text(tx, ty, theme.u32("text"), label)
 
     def _draw_menu_popup(self, dl, x, y, pw, row_h, sc):
         """卡片式功能下拉：赛道编辑 / 设置 / 无人机参数 / 遥控通道设置 / 退出。"""
@@ -383,9 +398,11 @@ class MainMenuScreen(Screen):
                                    theme.u32("accent_green"), 1.5 * sc)
             txt_col = theme.u32("danger" if action == "quit" else
                                 "accent" if hovered else "text")
-            # 文字在行/选中框内水平居中（高亮行左侧保留绿色细条）
-            tx = x + pw / 2 - _text_w(label, sc) / 2
-            dl.add_text(tx, ry + row_h / 2 - 7 * sc, txt_col, label)
+            # 文字在行/选中框内水平、垂直居中（高亮行左侧保留绿色细条）
+            tw, th = _text_size(label, sc)
+            tx = x + pw / 2 - tw / 2
+            ty = _centered_y(ry + row_h / 2, th)
+            dl.add_text(tx, ty, txt_col, label)
             if clicked:
                 self._menu_open = False
                 if action == "editor":
