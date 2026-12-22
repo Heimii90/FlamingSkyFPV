@@ -35,7 +35,7 @@ import re
 
 __all__ = [
     "hex_to_rgba", "PALETTE_HEX", "PALETTE", "VIEWPORT_RGBA", "DRONE_RGBA",
-    "rgba", "u32", "apply", "apply_style",
+    "rgba", "u32", "apply", "apply_style", "apply_metrics",
 ]
 
 _HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
@@ -195,9 +195,21 @@ _COLOR_BINDINGS = (
     ("COLOR_GRAB_ACTIVE",             "accent_green",  0.90),
     ("COLOR_CHECK_MARK",              "accent_green",  None),
     ("COLOR_SLIDER_GRAB",             "accent",        0.70),
-    ("COLOR_BUTTON",                  "accent",        None),
-    ("COLOR_BUTTON_HOVERED",          "accent_light",  None),
-    ("COLOR_BUTTON_ACTIVE",           "accent",        None),
+    # 按钮底色用浅奶油配深墨字（pyimgui 2.0 无 COLOR_BUTTON_TEXT，深金底深字
+    # 对比度不足）；需要强强调的主按钮在各界面临时 push COLOR_TEXT 为亮色。
+    ("COLOR_BUTTON",                  "bg_lighter",    None),
+    ("COLOR_BUTTON_HOVERED",          "bg_deep",       None),
+    ("COLOR_BUTTON_ACTIVE",           "accent_light",  0.45),
+    ("COLOR_TEXT_SELECTED_BACKGROUND","accent",        0.30),
+    ("COLOR_HEADER",                  "bg_deep",       None),
+    ("COLOR_HEADER_ACTIVE",           "bg_light",      None),
+    ("COLOR_HEADER_HOVERED",          "accent_light",  0.35),
+    ("COLOR_TABLE_HEADER_BACKGROUND", "bg_deep",       None),
+    ("COLOR_TABLE_ROW_BACKGROUND_ALT","bg_light",      0.60),
+    ("COLOR_SCROLLBAR_GRAB",          "accent",        0.45),
+    ("COLOR_SCROLLBAR_GRAB_HOVERED",  "accent",        0.70),
+    ("COLOR_SCROLLBAR_GRAB_ACTIVE",   "accent",        0.90),
+    ("COLOR_MODAL_WINDOW_DIM_BACKGROUND", "text",      0.42),
     ("COLOR_SEPARATOR",               "line",          None),
     ("COLOR_SEPARATOR_HOVERED",       "accent",        None),
     ("COLOR_PLOT_LINES",              "accent",        None),
@@ -210,8 +222,45 @@ _COLOR_BINDINGS = (
 )
 
 
+# ---------------------------------------------------------------------------
+# 全局控件度量 —— 圆角、边框与留白
+# ---------------------------------------------------------------------------
+# ImGui 默认全为直角、贴边、无描边，仅换色会让内部界面显得生硬。这里统一
+# 定义一套柔和的卡片/控件度量，由 app._capture_base_style() 捕获后随 UI 缩放
+# 等比放大，避免每帧 _apply_ui_style_scale() 把度量重置回 ImGui 默认值。
+_METRICS = {
+    "window_rounding":    12.0,
+    "child_rounding":     10.0,
+    "frame_rounding":      8.0,
+    "popup_rounding":     14.0,
+    "scrollbar_rounding":  8.0,
+    "grab_rounding":       6.0,
+    "tab_rounding":        8.0,
+    "window_border_size":  1.0,
+    "child_border_size":   1.0,
+    "popup_border_size":   1.0,
+    "frame_border_size":   1.0,
+    "window_padding":     (18.0, 16.0),
+    "frame_padding":      (10.0, 7.0),
+    "item_spacing":       (10.0, 7.0),
+    "item_inner_spacing":  (6.0, 5.0),
+    "scrollbar_size":     11.0,
+    "indent_spacing":     22.0,
+}
+
+
+def apply_metrics(style):
+    """把圆角/边框/留白度量写入 ImGui style，返回实际写入项数。"""
+    applied = 0
+    for name, val in _METRICS.items():
+        if hasattr(style, name):
+            setattr(style, name, val)
+            applied += 1
+    return applied
+
+
 def apply_style(style):
-    """把色板写入给定的 ImGui style.colors（context 创建后调用一次）。
+    """把色板与控件度量写入给定的 ImGui style（context 创建后调用一次）。
 
     pyimgui 的 style.colors[idx] 接受 (r,g,b,a) 元组；个别版本需要 ImVec4，
     失败时逐个回退，保证兼容性。
@@ -228,6 +277,7 @@ def apply_style(style):
         except (TypeError, ValueError):
             style.colors[idx] = imgui.ImVec4(*val)
         applied += 1
+    apply_metrics(style)
     return applied
 
 

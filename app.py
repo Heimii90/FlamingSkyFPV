@@ -225,9 +225,11 @@ class App:
         # （_open_window 已按 UI 布局区同步；窗口化拖拽由 VIDEORESIZE 维护）
         imgui.get_io().display_size = self._display_size
         # UI 等比缩放：字号档按当前窗口高量化（720p→24px…，窗口化 resize 随
-        # 档去抖重建）；样式基准快照捕获一次，run() 每帧按缩放重设
+        # 档去抖重建）；先套主题色板与控件度量，再捕获样式基准快照，run() 每帧
+        # 按缩放重设（否则每帧会把主题圆角/边框重置回 ImGui 默认直角）
         self._pending_font_px = None    # 窗口化 resize 的待重建字号档（帧边界去抖执行）
         self._last_window_resize = 0.0  # 最近 VIDEORESIZE 时刻（monotonic 秒，去抖基准）
+        theme.apply()
         self._capture_base_style()
         self._reload_font(self._current_font_px())
         # spike 结论：自定义字体加载后必须重烘焙字体图集，否则中文花字
@@ -480,6 +482,7 @@ class App:
         # create_context 会把全部样式色重置为 ImGui 默认深灰蓝，必须在每次
         # 重建后重新应用主题色板（启动/设置保存/窗口 resize 三条路径都经此）。
         theme.apply()
+        self._capture_base_style()   # 新 context 的度量基准同步为主题值
         self._impl = UiRenderer()
         # spike 结论同款坑：pygame 集成不初始化 display_size，重建后必须补设，
         # 否则下一帧 new_frame 断言 Invalid DisplaySize 崩溃。必须用 _display_size
@@ -527,6 +530,22 @@ class App:
                 setattr(s, name, tuple(round(b * sc) for b in base))
             else:
                 setattr(s, name, base * sc)
+
+    def _ui_backdrop_active(self):
+        """非实际飞行状态统一铺暖米 UI 底，避免露出 3D 引擎的天蓝清屏色。"""
+        from screens.flight import FlightScreen
+        if isinstance(self.screen, FlightScreen):
+            return getattr(self.screen, "stage", None) != "flying"
+        return True
+
+    def _clear_ui_backdrop(self):
+        """3D 渲染之后、UI 绘制之前把整窗清成暖米底（仅非飞行状态）。
+
+        用 GL 清屏而非 ImGui 全屏窗口：既盖住引擎天蓝背景，又不参与 ImGui
+        窗口层级/输入竞争，避免遮挡 NO_BACKGROUND 的界面（如赛道编辑选择页）。
+        """
+        glClearColor(*theme.rgba("bg"))
+        glClear(GL_COLOR_BUFFER_BIT)
 
     # ---- 输入 ----
     def _make_rc_input(self):
@@ -763,6 +782,8 @@ class App:
                     self.screen.render_scene()    # 3D 直渲钩子（显示列表失效，见 base.py）
             if self._scale_rect is not None:
                 self._scaled_frame_end()  # 缩放模式帧尾：恢复整窗视口（imgui 全窗绘制）
+            if self._ui_backdrop_active():
+                self._clear_ui_backdrop()
             if self._flog: self._flog.mark("rnd")
             # imgui 内部时间每帧 io.Time += io.DeltaTime（光标闪烁、退格/方向键
             # 重复、双击判定全吃这个时间）。集成层 process_inputs() 从不被调

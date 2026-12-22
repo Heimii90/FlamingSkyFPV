@@ -3,8 +3,10 @@
 
 按定稿 HTML 预览（FlamingSkyFPV_UI_竞速主界面.html）用 ImGui draw_list 还原：
 - 暖米底 + 同心圆 + 光晕的极简场景；
-- 左侧 RACE THE SKY / 竞速无人机 / 开始飞行（唯一按钮）；
-- 右上角预留登录入口（占位，无功能）；
+- 左侧 RACE THE SKY / 竞速无人机 / 开始飞行（主操作区唯一按钮）；
+- 右上角预留登录入口（占位，无功能）与「功能菜单」入口；
+- 功能菜单以卡片下拉收纳原版全部功能：赛道编辑、设置、无人机参数、
+  遥控通道设置、退出——主界面保持简洁，功能不丢失；
 - 底部 v1.2.0；
 - 一架程序化绘制的竞速无人机，9 秒循环动画：
   由远及近飞入 → 圆心悬停 → 淡出 → 重新飞入。
@@ -44,10 +46,14 @@ class MainMenuScreen(Screen):
     def enter(self, app):
         self.app = app
         self._t0 = None
+        self._menu_open = False
 
     def handle_event(self, event):
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-            pygame.event.post(pygame.event.Event(pygame.QUIT))
+            if self._menu_open:
+                self._menu_open = False   # 菜单打开时 ESC 先收起菜单
+            else:
+                pygame.event.post(pygame.event.Event(pygame.QUIT))
 
     # ------------------------------------------------------------------
     # 场景绘制辅助
@@ -309,6 +315,79 @@ class MainMenuScreen(Screen):
         dl.add_polyline(shoulder, col, flags=imgui.DRAW_NONE, thickness=1.4)
         dl.add_text(x + 32, y + bh / 2 - 7, col, "登录")
 
+    def _draw_menu_toggle(self, dl, x, y, bw, bh, hovered, opened):
+        """右上角「功能菜单」入口（收纳原版全部功能，主界面仍只突出开始飞行）。"""
+        fill = theme.u32("bg_lighter", 1.0) if (hovered or opened) \
+            else theme.u32("bg_light", 0.72)
+        border = theme.u32("accent", 1.0) if opened \
+            else theme.u32("accent_light", 0.9) if hovered \
+            else theme.u32("line", 0.95)
+        dl.add_rect_filled(x, y, x + bw, y + bh, fill, bh / 2)
+        dl.add_rect(x, y, x + bw, y + bh, border, bh / 2, 0, 1.2)
+        # 三横线图标（避免依赖字体中的特殊符号）
+        ix, iy = x + 14, y + bh / 2
+        for off in (-5.0, 0.0, 5.0):
+            dl.add_line(ix, iy + off, ix + 12, iy + off, border, 1.6)
+        dl.add_text(x + 34, y + bh / 2 - 7, theme.u32("text"), "功能菜单")
+
+    def _draw_menu_popup(self, dl, x, y, pw, row_h, sc):
+        """卡片式功能下拉：赛道编辑 / 设置 / 无人机参数 / 遥控通道设置 / 退出。"""
+        items = (
+            ("赛道编辑",     "editor"),
+            ("设置",         "settings"),
+            ("无人机参数",   "drone"),
+            ("遥控通道设置", "rc"),
+            ("退出",         "quit"),
+        )
+        pad = 10 * sc
+        ph = pad * 2 + len(items) * (row_h + 4 * sc)
+        # 投影 + 卡片主体 + 描边
+        dl.add_rect_filled(x + 4, y + 6, x + pw + 4, y + ph + 6,
+                           theme.u32("text", 0.14), 14 * sc)
+        dl.add_rect_filled(x, y, x + pw, y + ph, theme.u32("bg_lighter"), 14 * sc)
+        dl.add_rect(x, y, x + pw, y + ph, theme.u32("line"), 14 * sc, 0, 1.2)
+        # 顶部金绿双色细线，呼应主界面分隔线
+        dl.add_rect_filled(x + 16 * sc, y + 2 * sc,
+                           x + 16 * sc + 28 * sc, y + 5 * sc, theme.u32("accent"))
+        dl.add_rect_filled(x + 16 * sc + 28 * sc, y + 2 * sc,
+                           x + 16 * sc + 56 * sc, y + 5 * sc,
+                           theme.u32("accent_green"))
+
+        for i, (label, action) in enumerate(items):
+            ry = y + pad + i * (row_h + 4 * sc)
+            imgui.set_cursor_pos((x + pad, ry))
+            clicked = imgui.invisible_button(f"##menu_{action}", pw - pad * 2, row_h)
+            hovered = imgui.is_item_hovered()
+            if hovered:
+                dl.add_rect_filled(x + pad, ry, x + pw - pad, ry + row_h,
+                                   theme.u32("bg_deep"), 8 * sc)
+                dl.add_rect_filled(x + pad, ry + 6 * sc,
+                                   x + pad + 3 * sc, ry + row_h - 6 * sc,
+                                   theme.u32("accent_green"), 1.5 * sc)
+            dot_col = theme.u32("danger" if action == "quit" else "accent_green")
+            dl.add_circle_filled(x + pad + 16 * sc, ry + row_h / 2, 3.2 * sc,
+                                 dot_col, 10)
+            txt_col = theme.u32("danger" if action == "quit" else
+                                "accent" if hovered else "text")
+            dl.add_text(x + pad + 30 * sc, ry + row_h / 2 - 7 * sc, txt_col, label)
+            if clicked:
+                self._menu_open = False
+                if action == "editor":
+                    from .editor_project_select import EditorSelectScreen
+                    self.app.switch(EditorSelectScreen())
+                elif action == "settings":
+                    from .settings import SettingsScreen
+                    self.app.switch(SettingsScreen())
+                elif action == "drone":
+                    from .drone_params import DroneParamsScreen
+                    self.app.switch(DroneParamsScreen())
+                elif action == "rc":
+                    from .rc_setup import RCSetupScreen
+                    self.app.switch(RCSetupScreen())
+                elif action == "quit":
+                    pygame.event.post(pygame.event.Event(pygame.QUIT))
+        return ph
+
     # ------------------------------------------------------------------
     # 主绘制
     # ------------------------------------------------------------------
@@ -397,6 +476,32 @@ class MainMenuScreen(Screen):
         login_hovered = imgui.is_item_hovered()
         self._draw_login(dl, lgx, lgy, lw, lh, login_hovered)
         # 预留：login_clicked 将来接入账号系统
+
+        # 右上角功能菜单：主界面保持简洁，原版功能入口全部收纳于此
+        mw, mh = 128 * sc, 38 * sc
+        mgx, mgy = w - mw - 46 * sc, lgy + lh + 10 * sc
+        imgui.set_cursor_pos((mgx, mgy))
+        menu_clicked = imgui.invisible_button("##menu_toggle", mw, mh)
+        menu_hovered = imgui.is_item_hovered()
+        if menu_clicked:
+            self._menu_open = not self._menu_open
+        self._draw_menu_toggle(dl, mgx, mgy, mw, mh, menu_hovered, self._menu_open)
+        if self._menu_open:
+            # 关闭判定用坐标而非全屏 invisible_button：ImGui 同帧内先命中的
+            # HoveredId 会阻止后续 item 获得 hover，全屏关闭层会吃掉菜单项点击
+            pw = 232 * sc
+            row_h = 44 * sc
+            px = w - pw - 46 * sc
+            py = mgy + mh + 10 * sc
+            ph = 20 * sc + 5 * (row_h + 4 * sc)
+            mp = io.mouse_pos
+            mx, my = mp[0], mp[1]
+            in_card = px <= mx <= px + pw and py <= my <= py + ph
+            in_toggle = mgx <= mx <= mgx + mw and mgy <= my <= mgy + mh
+            if imgui.is_mouse_clicked(0) and not in_card and not in_toggle:
+                self._menu_open = False
+            if self._menu_open:
+                self._draw_menu_popup(dl, px, py, pw, row_h, sc)
 
         # 底部版本号
         dl.add_text(46 * sc, h - 34 * sc, theme.u32("text_dim"), "v1.2.0")

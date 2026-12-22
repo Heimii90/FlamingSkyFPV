@@ -201,17 +201,40 @@ class FlightScreen(Screen):
     # ---- 场景选择 ----
     def render_select(self):
         io = imgui.get_io()
+        w, h = io.display_size
         imgui.set_next_window_position(0, 0)
-        imgui.set_next_window_size(*io.display_size)
+        imgui.set_next_window_size(w, h)
         imgui.begin("##select", flags=imgui.WINDOW_NO_TITLE_BAR | imgui.WINDOW_NO_BACKGROUND)
-        # 模式切换：两个方形按钮，当前模式高亮（用户 2026-11-29 改定，
+        # 铺满暖米底（窗口带 NO_BACKGROUND，否则露出 3D 视口的蓝色清屏色）
+        dl = imgui.get_window_draw_list()
+        dl.add_rect_filled(0, 0, w, h, theme.u32("bg"))
+        # 顶部品牌条：与主界面同一套苔原卡其视觉层次
+        hdr_h = u(112)
+        dl.add_rect_filled(0, 0, w, hdr_h, theme.u32("bg_light"))
+        dl.add_rect_filled(0, hdr_h - 1, w, hdr_h, theme.u32("line_soft"))
+        dl.add_rect_filled(u(36), u(24), u(36) + u(38), u(29), theme.u32("accent"))
+        dl.add_rect_filled(u(36) + u(38), u(24), u(36) + u(76), u(29),
+                           theme.u32("accent_green"))
+        imgui.set_window_font_scale(1.5)
+        imgui.set_cursor_pos((u(36), u(37)))
+        imgui.text_colored("RACE THE SKY", *theme.rgba("text"))
+        imgui.set_window_font_scale(1.0)
+        imgui.set_cursor_pos((u(36), u(76)))
+        imgui.text_colored("竞速赛道 · 选择赛道" if self._mode == "race"
+                           else "花式飞行 · 选择场景",
+                           *theme.rgba("accent_green"))
+        # 模式切换：两个圆角按钮，当前模式高亮（用户 2026-11-29 改定，
         # 替代原 radio 勾选）；竞速模式页面体切换为赛道浏览器布局
+        imgui.set_cursor_pos((u(36), hdr_h + u(14)))
         self._mode_buttons()
         imgui.separator()
         if self._mode == "race":
             self._render_race_browser()
         else:
-            imgui.text("开始飞行——选择场景")
+            imgui.set_cursor_pos((u(36), imgui.get_cursor_pos_y() + u(6)))
+            imgui.text_colored("选择场景", *theme.rgba("text"))
+            imgui.same_line()
+            imgui.text_colored(" / 封面卡片点击进入", *theme.rgba("text_dim"))
             # 网格卡片：封面缩略图 + 名称按钮，按窗口宽度自动折行
             valid = [s for s in self.app.scenes if s.valid]
             avail = imgui.get_content_region_available_width()
@@ -224,31 +247,38 @@ class FlightScreen(Screen):
             # 无效场景保留文字行
             for s in self.app.scenes:
                 if not s.valid:
-                    imgui.text(f"{s.name}（无效：{s.error}）已跳过")
+                    imgui.text_disabled(f"{s.name}（无效：{s.error}）已跳过")
         imgui.separator()
         if imgui.button("返回主菜单", u(200), u(40)):
             self._back()
         imgui.end()
 
     def _mode_buttons(self):
-        """模式按钮（方形、高亮当前）：切到竞速时枚举全部赛道（浏览器页
+        """模式按钮（圆角、高亮当前）：切到竞速时枚举全部赛道（浏览器页
         不分场景——赛道文件自带 scene 字段，信息面板展示所属场景）"""
         for i, (mode, label) in enumerate(
                 (("freestyle", "花式飞行"), ("race", "竞速赛道"))):
             active = self._mode == mode
-            # 高亮=亮底实色；未选=暗底半透明（方形等宽并排）
-            imgui.push_style_color(
-                imgui.COLOR_BUTTON,
-                *theme.rgba("accent", 1.0 if active else 0.25))
+            if active:
+                imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_BUTTON_HOVERED, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_BUTTON_ACTIVE, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("bg_lighter"))
+                pushes = 4
+            else:
+                imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("bg_light"))
+                imgui.push_style_color(imgui.COLOR_BUTTON_HOVERED, *theme.rgba("bg_deep"))
+                imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("text_soft"))
+                pushes = 3
             clicked = imgui.button(label, u(self.MODE_BTN_W), u(self.MODE_BTN_H))
-            imgui.pop_style_color(1)
+            imgui.pop_style_color(pushes)
             if clicked and not active:
                 self._mode = mode
                 if mode == "race":
                     self._tracks = list_tracks()
                     self._select_default_track()
             if i == 0:
-                imgui.same_line()
+                imgui.same_line(spacing=u(12))
 
     def _select_default_track(self):
         """赛道默认选中（纯逻辑可单测）：无可选→None；当前选中失效→第一条"""
@@ -273,10 +303,28 @@ class FlightScreen(Screen):
         io = imgui.get_io()
         valid = [t for t in self._tracks if t.valid]
         if not valid:
-            imgui.text("track/ 目录下没有可用赛道")
+            # 空状态卡片：与主界面同一套暖米卡片层次
+            dl = imgui.get_window_draw_list()
+            p = imgui.get_cursor_screen_pos()
+            bw = min(u(560), imgui.get_content_region_available_width())
+            bh = u(128)
+            dl.add_rect_filled(p.x, p.y, p.x + bw, p.y + bh,
+                               theme.u32("bg_light"), u(12))
+            dl.add_rect(p.x, p.y, p.x + bw, p.y + bh,
+                        theme.u32("line"), u(12), 0, 1.2)
+            dl.add_rect_filled(p.x + u(20), p.y + u(20),
+                               p.x + u(58), p.y + u(25), theme.u32("accent"))
+            dl.add_rect_filled(p.x + u(58), p.y + u(20),
+                               p.x + u(96), p.y + u(25), theme.u32("accent_green"))
+            imgui.set_cursor_pos((p.x + u(20), p.y + u(40)))
+            imgui.text_colored("暂无可用赛道", *theme.rgba("text"))
+            imgui.set_cursor_pos((p.x + u(20), p.y + u(72)))
+            imgui.text_colored("将赛道文件放入 track/ 目录后重新启动即可在此选择",
+                               *theme.rgba("text_soft"))
             for t in self._tracks:
                 if not t.valid:
-                    imgui.text(f"{t.name}（无效：{t.error}）")
+                    imgui.text_disabled(f"{t.name}（无效：{t.error}）")
+            imgui.dummy(1, u(28))   # 占位至卡片下缘，避免与「返回主菜单」重叠
             return
         avail_w = imgui.get_content_region_available_width()
         avail_h = max(u(240), io.display_size.y - u(240))
@@ -293,7 +341,15 @@ class FlightScreen(Screen):
         list_w = max(u(240), avail_w - info_w - u(self.CARD_GAP))
         # ---- 左：选定赛道信息面板 ----
         imgui.begin_child("##track_info", info_w, avail_h, border=True)
-        imgui.text(t.name)
+        imgui.text_colored("赛道信息", *theme.rgba("accent"))
+        _il = imgui.get_window_draw_list()
+        _ip = imgui.get_cursor_screen_pos()
+        _il.add_rect_filled(_ip.x, _ip.y + u(2), _ip.x + u(48), _ip.y + u(5),
+                            theme.u32("accent_green"))
+        imgui.spacing()
+        imgui.set_window_font_scale(1.25)
+        imgui.text_colored(t.name, *theme.rgba("text"))
+        imgui.set_window_font_scale(1.0)
         imgui.separator()
         # 场景封面（借 cover_cache 纹理；dummy 占位后 draw list 直绘）
         p0 = imgui.get_cursor_screen_pos()
@@ -326,7 +382,13 @@ class FlightScreen(Screen):
         imgui.spacing()
         can_start = scene is not None and scene.valid
         if can_start:
-            if imgui.button("开始飞行", u(220), u(52)):
+            imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("accent"))
+            imgui.push_style_color(imgui.COLOR_BUTTON_HOVERED, *theme.rgba("accent_light"))
+            imgui.push_style_color(imgui.COLOR_BUTTON_ACTIVE, *theme.rgba("accent_green"))
+            imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("bg_lighter"))
+            clicked = imgui.button("开始飞行", u(220), u(52))
+            imgui.pop_style_color(4)
+            if clicked:
                 self._scene = scene
                 self.stage = "loading"
         else:
@@ -335,14 +397,22 @@ class FlightScreen(Screen):
         imgui.same_line()
         # ---- 右：赛道列表 ----
         imgui.begin_child("##track_list", list_w, avail_h, border=True)
+        imgui.text_colored("全部赛道", *theme.rgba("accent"))
+        imgui.separator()
         for t in valid:
             sel = t is self._track
-            imgui.push_style_color(
-                imgui.COLOR_BUTTON,
-                *theme.rgba("accent", 1.0 if sel else 0.25))
+            if sel:
+                imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_BUTTON_HOVERED, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_BUTTON_ACTIVE, *theme.rgba("accent"))
+                imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("bg_lighter"))
+                pushes = 4
+            else:
+                pushes = 0
             if imgui.button(f"{t.name}##trk_{t.dir.name}", -1, u(44)):
                 self._track = t
-            imgui.pop_style_color(1)
+            if pushes:
+                imgui.pop_style_color(pushes)
         for t in self._tracks:
             if not t.valid:
                 imgui.text_disabled(f"{t.name}（无效：{t.error}）")
@@ -360,7 +430,7 @@ class FlightScreen(Screen):
         col_dim = theme.u32("text_dim")
         col_bg = theme.u32("bg_light")
         col_border = theme.u32("accent", 0.7 if hovered else 0.25)
-        dl.add_rect_filled(p.x, p.y, e.x, e.y, col_bg)
+        dl.add_rect_filled(p.x, p.y, e.x, e.y, col_bg, u(10))
         strip_top = p.y + u(COVER_BOX_H)
         cover = self._get_cover(s)
         if cover:
@@ -375,7 +445,7 @@ class FlightScreen(Screen):
                                      col_dim, "无封面")
         self._draw_centered_text(dl, p.x, strip_top, u(COVER_BOX_W),
                                  u(self.CARD_NAME_H), col_text, s.name)
-        dl.add_rect(p.x, p.y, e.x, e.y, col_border)
+        dl.add_rect(p.x, p.y, e.x, e.y, col_border, u(10), 0, 1.2)
         if clicked:
             # 卡片仅在花式模式渲染（竞速走赛道浏览器页），点击即加载
             self._scene = s

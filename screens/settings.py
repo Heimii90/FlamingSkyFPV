@@ -4,6 +4,7 @@ import logging
 
 import imgui
 import pygame
+import theme
 from .base import Screen
 from app import RESOLUTIONS, aspect_label
 from config_store import DISPLAY_MODES
@@ -60,7 +61,18 @@ class SettingsScreen(Screen):
         # 内容区滚动 + 底条固定：表单/扩展包等在子区域内随滚轮滚动；
         # 返回/保存并应用留在外层窗口最底部，不随滚轮移动（drone_params 同手法）
         imgui.begin_child("设置区", height=-u(SETTINGS_FOOTER_H))
-        imgui.text("设置")
+        # 金绿双色短线 + 标题，与主界面/飞行选择页视觉统一
+        p0 = imgui.get_cursor_screen_pos()
+        dl = imgui.get_window_draw_list()
+        dl.add_rect_filled(p0.x, p0.y + u(2), p0.x + u(38), p0.y + u(7),
+                           theme.u32("accent"))
+        dl.add_rect_filled(p0.x + u(38), p0.y + u(2), p0.x + u(76), p0.y + u(7),
+                           theme.u32("accent_green"))
+        imgui.set_cursor_pos((p0.x, p0.y + u(14)))
+        imgui.set_window_font_scale(1.4)
+        imgui.text_colored("设置", *theme.rgba("text"))
+        imgui.set_window_font_scale(1.0)
+        imgui.spacing()
         # 显示模式下拉：三态（存档值映射见模块头 DISPLAY_MODE_LABELS）
         modes = list(DISPLAY_MODES)
         _, picked = imgui.combo("显示模式", modes.index(self._mode),
@@ -124,7 +136,13 @@ class SettingsScreen(Screen):
         if imgui.button("返回", u(200), u(40)):
             self.app.switch(_main_menu())
         imgui.same_line()
-        if imgui.button("保存并应用", u(200), u(40)):
+        imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("accent"))
+        imgui.push_style_color(imgui.COLOR_BUTTON_HOVERED, *theme.rgba("accent_light"))
+        imgui.push_style_color(imgui.COLOR_BUTTON_ACTIVE, *theme.rgba("accent_green"))
+        imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("bg_lighter"))
+        saved = imgui.button("保存并应用", u(200), u(40))
+        imgui.pop_style_color(4)
+        if saved:
             preset_changed = self._preset_id != self.app.settings.shader_preset
             if self._mode == "window":
                 # 分辨率跟随窗口：以当下窗口尺寸记忆，下次启动恢复
