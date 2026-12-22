@@ -7,6 +7,7 @@ import math
 
 import glm
 import imgui
+import theme
 from ui_scale import u
 
 from editor.commands import project_state
@@ -73,7 +74,7 @@ def draw_ref_bar(ed):
     menu_h = getattr(ed, "_menu_h", u(24))
     imgui.set_next_window_position(0, menu_h)
     imgui.set_next_window_size(io.display_size.x, u(34))
-    imgui.push_style_color(imgui.COLOR_WINDOW_BACKGROUND, 0.08, 0.08, 0.10, 0.9)
+    imgui.push_style_color(imgui.COLOR_WINDOW_BACKGROUND, *theme.rgba("bg", 0.9))
     imgui.begin("##editor_refbar",
                 flags=imgui.WINDOW_NO_TITLE_BAR | imgui.WINDOW_NO_MOVE
                 | imgui.WINDOW_NO_RESIZE | imgui.WINDOW_NO_COLLAPSE)
@@ -253,7 +254,7 @@ def draw_cp_panel(ed):
     for i, c in enumerate(cps):
         selected = c.uid in ed.selection
         if selected:
-            imgui.push_style_color(imgui.COLOR_BUTTON, 0.3, 0.45, 0.3, 1)
+            imgui.push_style_color(imgui.COLOR_BUTTON, *theme.rgba("accent_green"))
         name = (ed.cp_defs[c.type].name if c.type in ed.cp_defs
                 else c.type)
         # 行宽自洽：按钮+两箭头+间距须 ≤ 内容区（u(300)-2×内边距）——u(226) 时下行箭头被裁
@@ -677,7 +678,7 @@ def draw_gen_op_panel(ed):
     if _draw_gen_params(gd, op["values"]):
         ed.regen_gen_op()         # 实时重生成（失败见下方红字，保留上一版）
     if op["err"]:
-        imgui.push_style_color(imgui.COLOR_TEXT, 1.0, 0.45, 0.45, 1.0)
+        imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("danger"))
         imgui.text(op["err"])
         imgui.pop_style_color(1)
     if imgui.button("完成", u(100), u(28)):
@@ -702,17 +703,15 @@ def draw_cp_markers(ed):
             continue
         x, y = xy
         if ed.cp_display == "index":
-            dl.add_circle(x, y, u(14), imgui.get_color_u32_rgba(
-                0.2, 0.9, 0.9, 0.9), num_segments=24, thickness=u(1.5))
-            dl.add_text(x - u(5), y - u(9), imgui.get_color_u32_rgba(
-                1, 1, 1, 0.95), str(i + 1))
+            dl.add_circle(x, y, u(14), theme.u32("vp_checkpoint"), num_segments=24, thickness=u(1.5))
+            dl.add_text(x - u(5), y - u(9), theme.u32("vp_osd", 0.95), str(i + 1))
         else:                              # arrow：门法线方向屏幕箭头
             fwd = qq * glm.vec3(0, 0, 1)
             tip = ed.project_point((ctr.x + fwd.x, ctr.y + fwd.y,
                                     ctr.z + fwd.z))
             if tip is not None:
                 ang = math.atan2(tip[1] - y, tip[0] - x)
-                col = imgui.get_color_u32_rgba(0.2, 0.9, 0.9, 0.9)
+                col = theme.u32("vp_checkpoint")
                 # 主线：中心 → 尖端；倒刺从**尖端**往回画（曾误从中心画
                 # 成尾部燕尾——箭头方向看着反了）
                 tipx = x + math.cos(ang) * u(16)
@@ -728,7 +727,7 @@ def draw_cp_markers(ed):
 def _draw_box_rect(ed):
     x0, y0, x1, y1 = ed.box_drag_rect
     dl = imgui.get_background_draw_list()
-    col = imgui.get_color_u32_rgba(0.3, 0.8, 1.0, 0.6)
+    col = theme.u32("vp_boxsel")
     dl.add_rect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1),
                 col, thickness=u(1))
 
@@ -882,7 +881,7 @@ def draw_popups(ed):
                         "打包生成器", payload.get("gens", False))
                 else:
                     # 父项关闭：置灰只读（不可交互满足「父开才可开」）
-                    imgui.push_style_color(imgui.COLOR_TEXT, 1, 1, 1, 0.4)
+                    imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("text_dim"))
                     imgui.text("打包生成器（需先开启打包物件）")
                     imgui.pop_style_color(1)
                 imgui.unindent()

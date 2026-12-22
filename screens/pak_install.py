@@ -2,6 +2,7 @@
 状态机抽成 PakInstallController 纯类（可测），Screen 只做渲染与事件接线。"""
 import imgui
 import pygame
+import theme
 
 from .base import Screen
 from fspak.inspect import inspect_pak
@@ -77,7 +78,7 @@ class PakInstallScreen(Screen):
                     for entry in p.overwrites:
                         imgui.bullet_text(entry)
             if p.program_files:
-                imgui.push_style_color(imgui.COLOR_TEXT, 1.0, 0.6, 0.3, 1.0)
+                imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("warning"))
                 imgui.text(f"警告：该包包含 {len(p.program_files)} 个程序文件"
                            "（安装即执行第三方代码，请确认来源可信后再继续！）")
                 imgui.pop_style_color(1)

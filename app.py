@@ -30,6 +30,7 @@ from msp.server import VfcServer
 from screens.flight import FlightScreen   # _msp_state 的 isinstance 判定（app → screens 单向合法）
 from debug_frame_log import FrameLogger, frame_log_enabled  # 卡顿记录仪（FLAME_STUTTER_LOG 门控）
 import ui_scale   # UI 等比缩放（布局像素换算 u()、字号档 font_px、样式表缩放）
+import theme      # 统一主题色板（苔原卡其浅色版）；context 创建后 apply 到全局样式
 from ttc_face import resolve_sc_font  # .ttc 集合简体字形面选取（防 JP 面日式字形混入）
 
 log = logging.getLogger(__name__)
@@ -476,6 +477,9 @@ class App:
         # pyimgui 绑定的 destroy 必须显式传 ctx 对象(无参恒抛 Context invalid)
         imgui.destroy_context(self._imgui_ctx)
         self._imgui_ctx = imgui.create_context()
+        # create_context 会把全部样式色重置为 ImGui 默认深灰蓝，必须在每次
+        # 重建后重新应用主题色板（启动/设置保存/窗口 resize 三条路径都经此）。
+        theme.apply()
         self._impl = UiRenderer()
         # spike 结论同款坑：pygame 集成不初始化 display_size，重建后必须补设，
         # 否则下一帧 new_frame 断言 Invalid DisplaySize 崩溃。必须用 _display_size

@@ -1,5 +1,6 @@
 """工程选择页（3.2 赛道编辑器入口）：列表 + 新建/编辑/复制/删除。"""
 import imgui
+import theme
 from ui_scale import u
 from .base import Screen
 from project_store import (auto_pid, copy_project, create_project,
@@ -40,7 +41,7 @@ class EditorSelectScreen(Screen):
             # info.valid（简报的 and info.valid 分支）；push/pop 按进 selectable
             # 前捕获的同一条件配对，帧内不会失衡
             if not info.valid:
-                imgui.push_style_color(imgui.COLOR_TEXT, 0.95, 0.35, 0.35, 1)
+                imgui.push_style_color(imgui.COLOR_TEXT, *theme.rgba("danger"))
             if imgui.selectable(label, self.selected == info.pid)[0] \
                     and info.valid:
                 self.selected = info.pid

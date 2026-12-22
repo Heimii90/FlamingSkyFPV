@@ -15,6 +15,7 @@ import glm
 import imgui
 import pygame
 import soup3D
+import theme
 from ui_scale import u
 
 from editor.commands import UndoStack, project_state
@@ -45,7 +46,7 @@ TAKEOFF_UID = -1        # 起飞位姿的保留选择标识
 CTRL_MOVE_STEP = 0.5    # 精准模式步进（spec §4.3）
 GIZMO_SCREEN_PX = 90.0  # 手柄轴的屏幕长度基准（像素）
 HANDLE_PX = 14.0        # 创建手柄标记的屏幕半径基准（像素）
-HANDLE_COL = (0.35, 0.95, 0.5, 1.0)   # 创建手柄标记色（绿，区别于选中黄）
+HANDLE_COL = theme.rgba("vp_handle")   # 创建手柄标记色（绿，区别于选中黄）
 
 
 def _qmul_tuple(qd: glm.quat, q0: tuple) -> tuple:
@@ -436,21 +437,21 @@ class TrackEditorScreen(Screen):
         # 2) 检查点轮廓（青色；选中黄）
         segs = []
         for i, c in enumerate(self.proj.checkpoints):
-            col = (1.0, 0.9, 0.2, 1.0) if c.uid in self.selection \
-                else (0.2, 0.9, 0.9, 0.9)
+            col = theme.rgba("vp_selected") if c.uid in self.selection \
+                else theme.rgba("vp_checkpoint")
             segs += checkpoint_segments(c, self.cp_defs.get(c.type), col)
         # 2.5) 资产缺失的模型：占位线框（spec §5/§8——模型不消失）
         for m in self.proj.models:
             if m.type not in self.barrier_defs or \
                     m.uid not in self._obj_models:
                 c, hh, qq = self._obj_obb(m)
-                segs += obb_segments(c, hh, qq, (0.8, 0.3, 0.3, 0.8))
+                segs += obb_segments(c, hh, qq, theme.rgba("vp_missing"))
         # 3) 选中物件 OBB 线框（含参考图）
         for o in (self.proj.models + self.proj.checkpoints
                   + self.proj.references):
             if o.uid in self.selection:
                 c, hh, qq = self._obj_obb(o)
-                segs += obb_segments(c, hh, qq, (1.0, 0.75, 0.1, 1.0))
+                segs += obb_segments(c, hh, qq, theme.rgba("vp_obb_sel"))
         # 4) 起飞标记（十字+朝向箭头）
         segs += takeoff_segments(self.proj.takeoff, TAKEOFF_UID in self.selection)
         if self._lines is not None and segs:
@@ -1288,8 +1289,8 @@ class TrackEditorScreen(Screen):
     # ---- 手柄（Task 12：移动/旋转/缩放三模式 + Ctrl 精准步进）----
     GIZMO_AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0),
                   "z": (0.0, 0.0, 1.0)}
-    AXIS_COL = {"x": (1, 0.3, 0.3, 1), "y": (0.4, 1, 0.4, 1),
-                "z": (0.35, 0.55, 1, 1)}
+    AXIS_COL = {"x": theme.rgba("vp_axis_x"), "y": theme.rgba("vp_axis_y"),
+                "z": theme.rgba("vp_axis_z")}
 
     def _gizmo_anchor(self):
         """手柄锚点=选中包围盒中心（渲染系）"""

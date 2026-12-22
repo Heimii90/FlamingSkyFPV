@@ -10,6 +10,7 @@ import logging
 
 import imgui
 import pygame
+import theme
 from .base import Screen
 from config_store import (DRONES_DIR, DroneParams, PIDGains, RateParams,
                           TuneParams, VirtualFCParams, default_drone_params,
@@ -61,7 +62,7 @@ def _revert_icon(default, cur):
     # 置灰经颜色 alpha（draw list 直绘不吃 style alpha，显式给）
     a0 = -math.pi / 2
     a1 = a0 + math.radians(300)
-    col = imgui.get_color_u32_rgba(0.92, 0.92, 0.95, 1.0 if changed else 0.4)
+    col = theme.u32("accent", 1.0 if changed else 0.4)
     dl.path_clear()
     dl.path_arc_to(cx, cy, r, a0, a1, 20)
     dl.path_stroke(col, 0, u(1.5))
@@ -215,21 +216,21 @@ class DroneParamsScreen(Screen):
         dl = imgui.get_window_draw_list()
         # 当前机绿底高亮，悬停亮边
         if is_cur:
-            bg = imgui.get_color_u32_rgba(0.13, 0.30, 0.16, 1.0)
+            bg = theme.u32("success", 0.22)
         elif hovered:
-            bg = imgui.get_color_u32_rgba(0.16, 0.16, 0.19, 1.0)
+            bg = theme.u32("bg_lighter")
         else:
-            bg = imgui.get_color_u32_rgba(0.10, 0.10, 0.12, 1.0)
+            bg = theme.u32("bg_light")
         edge = 0.7 if is_cur else (0.45 if hovered else 0.2)
         dl.add_rect_filled(p.x, p.y, e.x, e.y, bg)
-        dl.add_rect(p.x, p.y, e.x, e.y, imgui.get_color_u32_rgba(1.0, 1.0, 1.0, edge))
+        dl.add_rect(p.x, p.y, e.x, e.y, theme.u32("accent", edge))
         # 代号 +「当前无人机」标签垂直居中
         name_size = imgui.calc_text_size(pid)
         ty = p.y + (u(ROW_H) - name_size.y) / 2
-        dl.add_text(p.x + u(10), ty, imgui.get_color_u32_rgba(0.92, 0.92, 0.95, 1.0), pid)
+        dl.add_text(p.x + u(10), ty, theme.u32("text"), pid)
         if is_cur:
             dl.add_text(p.x + u(10) + name_size.x + u(12), ty,
-                        imgui.get_color_u32_rgba(0.45, 0.90, 0.55, 1.0), "当前无人机")
+                        theme.u32("accent_green"), "当前无人机")
         if clicked and not is_cur:
             self.app.select_drone(pid)   # 换机 + current_drone_id 落盘（Task 3 接口）
         imgui.same_line()

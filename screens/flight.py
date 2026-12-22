@@ -8,6 +8,7 @@ from pathlib import Path
 import imgui
 import pygame
 import soup3D
+import theme
 from .base import Screen
 from physics.drone import (ARM_THROTTLE_MAX, BOX_ARM,
                            FlightController, eval_boxes)
@@ -238,7 +239,7 @@ class FlightScreen(Screen):
             # 高亮=亮底实色；未选=暗底半透明（方形等宽并排）
             imgui.push_style_color(
                 imgui.COLOR_BUTTON,
-                0.28, 0.55, 0.95, 1.0 if active else 0.25)
+                *theme.rgba("accent", 1.0 if active else 0.25))
             clicked = imgui.button(label, u(self.MODE_BTN_W), u(self.MODE_BTN_H))
             imgui.pop_style_color(1)
             if clicked and not active:
@@ -308,10 +309,10 @@ class FlightScreen(Screen):
         else:
             dl.add_rect_filled(p0.x, p0.y, p0.x + u(COVER_BOX_W),
                                p0.y + u(COVER_BOX_H),
-                               imgui.get_color_u32_rgba(0.16, 0.16, 0.18, 1.0))
+                               theme.u32("bg_deep"))
             self._draw_centered_text(dl, p0.x, p0.y, u(COVER_BOX_W),
                                      u(COVER_BOX_H),
-                                     imgui.get_color_u32_rgba(0.55, 0.55, 0.58, 1.0),
+                                     theme.u32("text_dim"),
                                      "无封面")
         imgui.spacing()
         imgui.text(f"场景：{scene_name}")
@@ -338,7 +339,7 @@ class FlightScreen(Screen):
             sel = t is self._track
             imgui.push_style_color(
                 imgui.COLOR_BUTTON,
-                0.28, 0.55, 0.95, 1.0 if sel else 0.25)
+                *theme.rgba("accent", 1.0 if sel else 0.25))
             if imgui.button(f"{t.name}##trk_{t.dir.name}", -1, u(44)):
                 self._track = t
             imgui.pop_style_color(1)
@@ -355,10 +356,10 @@ class FlightScreen(Screen):
         p = imgui.get_item_rect_min()
         e = imgui.get_item_rect_max()
         dl = imgui.get_window_draw_list()
-        col_text = imgui.get_color_u32_rgba(0.92, 0.92, 0.95, 1.0)
-        col_dim = imgui.get_color_u32_rgba(0.55, 0.55, 0.58, 1.0)
-        col_bg = imgui.get_color_u32_rgba(0.10, 0.10, 0.12, 1.0)
-        col_border = imgui.get_color_u32_rgba(1.0, 1.0, 1.0, 0.7 if hovered else 0.25)
+        col_text = theme.u32("text")
+        col_dim = theme.u32("text_dim")
+        col_bg = theme.u32("bg_light")
+        col_border = theme.u32("accent", 0.7 if hovered else 0.25)
         dl.add_rect_filled(p.x, p.y, e.x, e.y, col_bg)
         strip_top = p.y + u(COVER_BOX_H)
         cover = self._get_cover(s)
@@ -369,7 +370,7 @@ class FlightScreen(Screen):
                          uv[:2], uv[2:])
         else:
             dl.add_rect_filled(p.x, p.y, p.x + u(COVER_BOX_W), strip_top,
-                               imgui.get_color_u32_rgba(0.16, 0.16, 0.18, 1.0))
+                               theme.u32("bg_deep"))
             self._draw_centered_text(dl, p.x, p.y, u(COVER_BOX_W), u(COVER_BOX_H),
                                      col_dim, "无封面")
         self._draw_centered_text(dl, p.x, strip_top, u(COVER_BOX_W),
@@ -868,7 +869,7 @@ class FlightScreen(Screen):
         cw, ch, ox, oy = _glyph_cell(*imgui.get_io().display_size)
         u_step, v_step = self.OSD_GLYPH_W / aw, self.OSD_GLYPH_H / ah
         # 白色调制：swizzle 后采样恒 (1,1,1,a)，字形透明度全由图集 alpha 决定
-        col = imgui.get_color_u32_rgba(1.0, 1.0, 1.0, 1.0)
+        col = theme.u32("vp_osd")
         # blink 相位关防御跳过（生成端已过滤 DISARMED 相位关，此处按同源
         # now_s 再判一次，双保险不引入第二时钟）
         phase_off = int(state["now_s"] * 2) % 2 == 1
@@ -965,10 +966,10 @@ class FlightScreen(Screen):
         h = u(84)
         y = (io.display_size.y - h) / 2
         dl.add_rect_filled(0.0, y, io.display_size.x, y + h,
-                           imgui.get_color_u32_rgba(0.85, 0.10, 0.10, 0.55))
+                           theme.u32("vp_dq_bar"))
         self._draw_centered_text(
             dl, 0.0, y, io.display_size.x, h,
-            imgui.get_color_u32_rgba(1.0, 1.0, 1.0, 0.95), self._dq_reason)
+            theme.u32("vp_dq_text"), self._dq_reason)
 
     def _render_marker(self):
         """下一检查点标注：方向正确（机体在 −Z 侧）绿圈；方向反了红叉；
@@ -991,10 +992,10 @@ class FlightScreen(Screen):
         x, y = xy
         if d < 0.0:
             dl.add_circle(x, y, u(30),
-                          imgui.get_color_u32_rgba(0.2, 1.0, 0.3, 0.95),
+                          theme.u32("vp_marker_ok"),
                           24, u(4))
         else:
-            col = imgui.get_color_u32_rgba(1.0, 0.25, 0.2, 0.95)
+            col = theme.u32("vp_marker_bad")
             r_ = u(20)
             dl.add_line(x - r_, y - r_, x + r_, y + r_, col, u(5))
             dl.add_line(x - r_, y + r_, x + r_, y - r_, col, u(5))

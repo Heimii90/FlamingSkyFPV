@@ -4,6 +4,7 @@ import math
 
 import imgui
 import pygame
+import theme
 from .base import Screen
 from config_store import AxisBinding
 from input.channels import NullInput
@@ -466,11 +467,11 @@ class RCSetupScreen(Screen):
         y0 = y + u(6)
         reach = u(_DEMO_REACH)
         r = u(_DEMO_DOT)
-        col_border = imgui.get_color_u32_rgba(0.85, 0.85, 0.85, 0.55)
-        col_cross = imgui.get_color_u32_rgba(1.0, 1.0, 1.0, 0.12)
-        col_idle = imgui.get_color_u32_rgba(0.55, 0.55, 0.55, 1.0)
-        col_active = imgui.get_color_u32_rgba(1.0, 0.62, 0.15, 1.0)
-        col_label = imgui.get_color_u32_rgba(0.9, 0.9, 0.9, 0.8)
+        col_border = theme.u32("vp_rc_border")
+        col_cross = theme.u32("vp_rc_cross")
+        col_idle = theme.u32("vp_rc_idle")
+        col_active = theme.u32("vp_rc_active")
+        col_label = theme.u32("vp_rc_label")
         boxes = [
             ("左杆", x0, left_off, active[0]),
             ("右杆", x0 + size + gap, right_off, active[1]),
