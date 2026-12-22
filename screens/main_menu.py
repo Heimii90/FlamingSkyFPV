@@ -42,6 +42,12 @@ def _bezier(p0, p1, p2, p3, t):
             a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1])
 
 
+def _text_w(text, sc):
+    """全角中文文本宽度估算（字号档 24*sc，上限 48px），用于精确居中。"""
+    px = min(48.0, 24.0 * sc)
+    return sum(px if ord(ch) > 127 else px * 0.55 for ch in text)
+
+
 class MainMenuScreen(Screen):
     def enter(self, app):
         self.app = app
@@ -300,22 +306,24 @@ class MainMenuScreen(Screen):
         dl.add_line(ax + 2, ay - 6, ax + 8, ay, acol, 2.0)
         dl.add_line(ax + 2, ay + 6, ax + 8, ay, acol, 2.0)
 
-    def _draw_login(self, dl, x, y, bw, bh, hovered):
-        """右上角预留登录入口（占位）。"""
+    def _draw_login(self, dl, x, y, bw, bh, hovered, sc=1.0):
+        """右上角预留登录入口（占位）；文字精确居中，图标置于文字左侧。"""
         col = theme.u32("accent", 1.0) if hovered else theme.u32("text_soft", 1.0)
         fill = theme.u32("bg_lighter", 1.0) if hovered else theme.u32("bg_light", 0.72)
         dl.add_rect_filled(x, y, x + bw, y + bh, fill, bh / 2)
         dl.add_rect(x, y, x + bw, y + bh, col, bh / 2, 0, 1.0)
-        # 人形图标（头圆 + 肩部半圆）
-        ix, iy = x + 18, y + bh / 2
-        dl.add_circle(ix, iy - 4, 3.2, col, 12, 1.4)
-        shoulder = [(ix + 5.0 * math.cos(_TAU * i / 16.0),
-                     iy + 5 + 5.0 * math.sin(_TAU * i / 16.0))
+        label = "登录"
+        tx = x + bw / 2 - _text_w(label, sc) / 2
+        # 人形图标（头圆 + 肩部半圆），贴文字左侧
+        ix, iy = tx - 16 * sc, y + bh / 2
+        dl.add_circle(ix, iy - 4 * sc, 3.2 * sc, col, 12, 1.4)
+        shoulder = [(ix + 5.0 * sc * math.cos(_TAU * i / 16.0),
+                     iy + 5 * sc + 5.0 * sc * math.sin(_TAU * i / 16.0))
                     for i in range(9)]   # 下半圆
         dl.add_polyline(shoulder, col, flags=imgui.DRAW_NONE, thickness=1.4)
-        dl.add_text(x + 32, y + bh / 2 - 7, col, "登录")
+        dl.add_text(tx, y + bh / 2 - 7 * sc, col, label)
 
-    def _draw_menu_toggle(self, dl, x, y, bw, bh, hovered, opened):
+    def _draw_menu_toggle(self, dl, x, y, bw, bh, hovered, opened, sc=1.0):
         """右上角「功能菜单」入口（收纳原版全部功能，主界面仍只突出开始飞行）。"""
         fill = theme.u32("bg_lighter", 1.0) if (hovered or opened) \
             else theme.u32("bg_light", 0.72)
@@ -324,11 +332,14 @@ class MainMenuScreen(Screen):
             else theme.u32("line", 0.95)
         dl.add_rect_filled(x, y, x + bw, y + bh, fill, bh / 2)
         dl.add_rect(x, y, x + bw, y + bh, border, bh / 2, 0, 1.2)
-        # 三横线图标（避免依赖字体中的特殊符号）
-        ix, iy = x + 14, y + bh / 2
+        label = "功能菜单"
+        tx = x + bw / 2 - _text_w(label, sc) / 2
+        # 三横线图标（避免依赖字体中的特殊符号），贴文字左侧
+        ix, iy = tx - 20 * sc, y + bh / 2
         for off in (-5.0, 0.0, 5.0):
-            dl.add_line(ix, iy + off, ix + 12, iy + off, border, 1.6)
-        dl.add_text(x + 34, y + bh / 2 - 7, theme.u32("text"), "功能菜单")
+            dl.add_line(ix, iy + off * sc, ix + 12 * sc, iy + off * sc,
+                        border, 1.6)
+        dl.add_text(tx, y + bh / 2 - 7 * sc, theme.u32("text"), label)
 
     def _draw_menu_popup(self, dl, x, y, pw, row_h, sc):
         """卡片式功能下拉：赛道编辑 / 设置 / 无人机参数 / 遥控通道设置 / 退出。"""
@@ -364,12 +375,11 @@ class MainMenuScreen(Screen):
                 dl.add_rect_filled(x + pad, ry + 6 * sc,
                                    x + pad + 3 * sc, ry + row_h - 6 * sc,
                                    theme.u32("accent_green"), 1.5 * sc)
-            dot_col = theme.u32("danger" if action == "quit" else "accent_green")
-            dl.add_circle_filled(x + pad + 16 * sc, ry + row_h / 2, 3.2 * sc,
-                                 dot_col, 10)
             txt_col = theme.u32("danger" if action == "quit" else
                                 "accent" if hovered else "text")
-            dl.add_text(x + pad + 30 * sc, ry + row_h / 2 - 7 * sc, txt_col, label)
+            # 文字在行/选中框内水平居中（高亮行左侧保留绿色细条）
+            tx = x + pw / 2 - _text_w(label, sc) / 2
+            dl.add_text(tx, ry + row_h / 2 - 7 * sc, txt_col, label)
             if clicked:
                 self._menu_open = False
                 if action == "editor":
@@ -469,23 +479,24 @@ class MainMenuScreen(Screen):
             self.app.switch(FlightScreen())
 
         # 右上角登录（预留入口）
-        lw, lh = 96 * sc, 38 * sc
+        lw, lh = 110 * sc, 38 * sc
         lgx, lgy = w - lw - 46 * sc, 26 * sc
         imgui.set_cursor_pos((lgx, lgy))
         login_clicked = imgui.invisible_button("##login", lw, lh)
         login_hovered = imgui.is_item_hovered()
-        self._draw_login(dl, lgx, lgy, lw, lh, login_hovered)
+        self._draw_login(dl, lgx, lgy, lw, lh, login_hovered, sc)
         # 预留：login_clicked 将来接入账号系统
 
         # 右上角功能菜单：主界面保持简洁，原版功能入口全部收纳于此
-        mw, mh = 128 * sc, 38 * sc
+        mw, mh = 160 * sc, 38 * sc
         mgx, mgy = w - mw - 46 * sc, lgy + lh + 10 * sc
         imgui.set_cursor_pos((mgx, mgy))
         menu_clicked = imgui.invisible_button("##menu_toggle", mw, mh)
         menu_hovered = imgui.is_item_hovered()
         if menu_clicked:
             self._menu_open = not self._menu_open
-        self._draw_menu_toggle(dl, mgx, mgy, mw, mh, menu_hovered, self._menu_open)
+        self._draw_menu_toggle(dl, mgx, mgy, mw, mh, menu_hovered,
+                               self._menu_open, sc)
         if self._menu_open:
             # 关闭判定用坐标而非全屏 invisible_button：ImGui 同帧内先命中的
             # HoveredId 会阻止后续 item 获得 hover，全屏关闭层会吃掉菜单项点击
