@@ -5,6 +5,9 @@ import os
 import sys
 import time
 import traceback
+# 启用 SDL 内部编辑模式：中文等 IME 上屏文本统一走 TEXTINPUT 事件，
+# 而非把拼音字母塞进 KEYDOWN.unicode（须在 pygame.init 前设置）
+os.environ.setdefault("SDL_HINT_IME_INTERNAL_EDITING", "1")
 import pygame
 import imgui
 from imgui.integrations.pygame import PygameRenderer
@@ -168,6 +171,25 @@ class UiRenderer(PygameRenderer):
         super().__init__()
         self.viewport_offset = (0, 0)
 
+    def process_event(self, event):
+        """补齐 IME/TEXTINPUT 中文输入（pyimgui 2.0 基类只认 KEYDOWN.unicode）。
+
+        字符统一由 TEXTINPUT 提供（含 IME 上屏的汉字与常规英文/数字），
+        KEYDOWN 的 unicode 先清空再交给基类，只处理 keys_down 与修饰键，
+        避免同一字符被两处重复输入。
+        """
+        if event.type == pygame.TEXTINPUT:
+            for ch in event.text:
+                code = ord(ch)
+                if 0 < code < 0x10000:
+                    self.io.add_input_character(code)
+            return True
+        if event.type in (pygame.KEYDOWN, pygame.KEYUP):
+            ev = pygame.event.Event(event.type,
+                                    **dict(event.__dict__, unicode=""))
+            return super().process_event(ev)
+        return super().process_event(event)
+
     def render(self, draw_data):
         if self.viewport_offset == (0, 0):
             return super().render(draw_data)
@@ -213,6 +235,7 @@ class App:
         self._frames_left = None
 
         pygame.init()
+        pygame.key.start_text_input()   # 确保 SDL 发出 TEXTINPUT（IME 中文输入）
         self._open_window()
         # 着色器预设：GL 上下文就绪后加载一次（帧渲染器的 RT/程序在此创建）；
         # _open_window 自身不调（避免与 rebuild 路径双重调用，spec 5.7）

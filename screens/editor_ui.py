@@ -112,9 +112,13 @@ def draw_ref_bar(ed):
     # 入栈——多选/全部时 ("ref", uid) 键只能记 scope[0] 一份快照，语义不
     # 严谨；多/零个时直改不入栈
     single = len(scope) == 1
-    imgui.set_cursor_pos((u(400), u(7)))
+    # 不硬编码 x=400：大字号下前四个按钮总宽已超过 400，会与「参考图透明度」
+    # 文字重叠；改为紧跟按钮动态排布，并单独对齐垂直位置
+    imgui.same_line(spacing=u(12))
+    imgui.set_cursor_pos_y(u(7))
     imgui.text("参考图透明度")
     imgui.same_line()
+    imgui.set_cursor_pos_y(u(3))
     imgui.push_item_width(u(200))
     changed, op = imgui.slider_float("##refop",
                                      scope[0].opacity if scope else 0.5,

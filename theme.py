@@ -188,13 +188,12 @@ _COLOR_BINDINGS = (
     ("COLOR_FRAME_BACKGROUND_ACTIVE", "accent_light",  0.35),
     ("COLOR_TITLE_BACKGROUND",        "bg_light",      None),
     ("COLOR_TITLE_BACKGROUND_ACTIVE", "bg_lighter",    None),
-    ("COLOR_MENU_BAR_BACKGROUND",     "bg_light",      None),
+    ("COLOR_MENUBAR_BACKGROUND",      "bg_light",      None),
     ("COLOR_SCROLLBAR_BACKGROUND",    "bg",            None),
-    ("COLOR_GRAB",                    "accent",        0.70),
-    ("COLOR_GRAB_HOVERED",            "accent",        0.90),
-    ("COLOR_GRAB_ACTIVE",             "accent_green",  0.90),
-    ("COLOR_CHECK_MARK",              "accent_green",  None),
     ("COLOR_SLIDER_GRAB",             "accent",        0.70),
+    ("COLOR_SLIDER_GRAB_HOVERED",     "accent",        0.90),
+    ("COLOR_SLIDER_GRAB_ACTIVE",      "accent_green",  0.90),
+    ("COLOR_CHECK_MARK",              "accent_green",  None),
     # 按钮底色用浅奶油配深墨字（pyimgui 2.0 无 COLOR_BUTTON_TEXT，深金底深字
     # 对比度不足）；需要强强调的主按钮在各界面临时 push COLOR_TEXT 为亮色。
     ("COLOR_BUTTON",                  "bg_lighter",    None),
@@ -214,11 +213,9 @@ _COLOR_BINDINGS = (
     ("COLOR_SEPARATOR_HOVERED",       "accent",        None),
     ("COLOR_PLOT_LINES",              "accent",        None),
     ("COLOR_PLOT_LINES_HOVERED",      "accent_green",  None),
-    ("COLOR_TABLE_HEADER_BG",         "bg_light",      None),
     ("COLOR_TAB",                     "bg_light",      None),
     ("COLOR_TAB_ACTIVE",              "bg_lighter",    None),
     ("COLOR_TAB_HOVERED",             "accent_light",  0.50),
-    ("COLOR_INPUTS_TEXT",             "text",          None),
 )
 
 
