@@ -43,7 +43,13 @@ def _bezier(p0, p1, p2, p3, t):
 
 
 def _text_w(text, sc):
-    """全角中文文本宽度估算（字号档 24*sc，上限 48px），用于精确居中。"""
+    """当前字体的真实文本宽度（display 像素），用于精确居中。"""
+    try:
+        w, _ = imgui.calc_text_size(text)
+        if w > 0:
+            return float(w)
+    except Exception:
+        pass
     px = min(48.0, 24.0 * sc)
     return sum(px if ord(ch) > 127 else px * 0.55 for ch in text)
 
