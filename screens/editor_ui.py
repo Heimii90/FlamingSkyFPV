@@ -67,30 +67,50 @@ def draw_menu_bar(ed):
         imgui.end_main_menu_bar()
 
 
+def _ui_frame_h():
+    """当前字号下的标准控件高度（含上下 frame_padding）。
+
+    4K 下字号被钳到 48px，但样式 padding 仍按 sc=3 等比放大，按钮/滑条实际
+    高度远大于旧的 u(28) 固定值；统一按 ImGui 实时计算值排布，避免裁字。
+    """
+    return max(u(28), imgui.get_frame_height())
+
+
+def _editor_bar_h():
+    """工具栏高度：容纳一整行标准控件并留上下余量，结果写入 ed._refbar_h。"""
+    return max(u(38), _ui_frame_h() + u(8))
+
+
 def draw_ref_bar(ed):
     """菜单栏下方的参考图细条（用户裁定：参考图相关选项暂不并入菜单）：
     添加参考图（**系统**文件窗）/透明度滑条/覆盖方式切换。"""
     io = imgui.get_io()
-    menu_h = getattr(ed, "_menu_h", u(24))
+    frame_h = _ui_frame_h()
+    bar_h = _editor_bar_h()
+    ed._refbar_h = bar_h
+    menu_h = getattr(ed, "_menu_h", frame_h)
     imgui.set_next_window_position(0, menu_h)
-    imgui.set_next_window_size(io.display_size.x, u(34))
+    imgui.set_next_window_size(io.display_size.x, bar_h)
     imgui.push_style_color(imgui.COLOR_WINDOW_BACKGROUND, *theme.rgba("bg", 0.9))
     imgui.begin("##editor_refbar",
                 flags=imgui.WINDOW_NO_TITLE_BAR | imgui.WINDOW_NO_MOVE
                 | imgui.WINDOW_NO_RESIZE | imgui.WINDOW_NO_COLLAPSE)
-    imgui.set_cursor_pos((u(8), u(2)))
+    # 所有控件同高 frame_h 并在工具栏内垂直居中；文字用
+    # align_text_to_frame_padding() 与按钮/滑条文字对齐，不再用魔法 Y 偏移
+    top = max(0.0, (bar_h - frame_h) / 2.0)
+    imgui.set_cursor_pos((u(8), top))
     # 检查点/手柄循环切换按钮（用户裁定：与参考图工具同一行）——点一下
     # 换下一个状态，按钮文案显示当前状态
     CP_MODES = ("index", "arrow")
     CP_LABELS = {"index": "序号", "arrow": "箭头"}
     cur = CP_MODES.index(ed.cp_display) if ed.cp_display in CP_MODES else 0
-    if imgui.button(f"检查点:{CP_LABELS[CP_MODES[cur % 2]]}"):
+    if imgui.button(f"检查点:{CP_LABELS[CP_MODES[cur % 2]]}", 0, frame_h):
         ed.cp_display = CP_MODES[(cur + 1) % 2]
     imgui.same_line()
     GZ_MODES = ("move", "rotate", "scale")
     GZ_LABELS = {"move": "移动", "rotate": "旋转", "scale": "缩放"}
     cur = GZ_MODES.index(ed.gizmo) if ed.gizmo in GZ_MODES else 0
-    if imgui.button(f"手柄:{GZ_LABELS[GZ_MODES[cur % 3]]}"):
+    if imgui.button(f"手柄:{GZ_LABELS[GZ_MODES[cur % 3]]}", 0, frame_h):
         ed.gizmo = GZ_MODES[(cur + 1) % 3]
     imgui.same_line()
     # 坐标系循环切换：全局=世界轴（缩放统一比例+以选中中心为基准点）；
@@ -99,10 +119,10 @@ def draw_ref_bar(ed):
     GZ_SPACE_LABELS = {"global": "全局", "local": "局部"}
     sp = getattr(ed, "gizmo_space", "global")
     cur = GZ_SPACES.index(sp) if sp in GZ_SPACES else 0
-    if imgui.button(f"坐标:{GZ_SPACE_LABELS[GZ_SPACES[cur % 2]]}"):
+    if imgui.button(f"坐标:{GZ_SPACE_LABELS[GZ_SPACES[cur % 2]]}", 0, frame_h):
         ed.gizmo_space = GZ_SPACES[(cur + 1) % 2]
     imgui.same_line()
-    if imgui.button("添加参考图…", u(112), u(28)):
+    if imgui.button("添加参考图…", u(124), frame_h):
         ed.open_file_dialog("reference")
     # 作用域=选中的参考图，未选参考图时作用于全部；无参考图时控件无效果。
     refs = ed.proj.references
@@ -113,16 +133,18 @@ def draw_ref_bar(ed):
     # 严谨；多/零个时直改不入栈
     single = len(scope) == 1
     # 不硬编码 x=400：大字号下前四个按钮总宽已超过 400，会与「参考图透明度」
-    # 文字重叠；改为紧跟按钮动态排布，并单独对齐垂直位置
+    # 文字重叠；改为紧跟按钮动态排布，并统一按 frame_h 垂直居中
     imgui.same_line(spacing=u(12))
-    imgui.set_cursor_pos_y(u(7))
+    imgui.align_text_to_frame_padding()
     imgui.text("参考图透明度")
-    imgui.same_line()
-    imgui.set_cursor_pos_y(u(3))
-    imgui.push_item_width(u(200))
+    imgui.same_line(spacing=u(6))
+    imgui.push_item_width(u(180))
+    # format 传空串：关闭 ImGui 默认居中数值（会被滑块方块盖住），
+    # 改为在滑条右侧独立显示，任何滑块位置都不会遮挡数字
     changed, op = imgui.slider_float("##refop",
                                      scope[0].opacity if scope else 0.5,
-                                     0.0, 1.0, "%.2f")
+                                     0.0, 1.0, "")
+    slider_deactivated = single and imgui.is_item_deactivated_after_edit()
     imgui.pop_item_width()
     if changed and scope:
         if single:     # 拖动即时生效；首帧记 (opacity, top) 会话快照
@@ -131,13 +153,16 @@ def draw_ref_bar(ed):
         for r in scope:
             r.opacity = op
     # 失焦入栈（is_item_deactivated_after_edit 须紧随滑条项本身调用）
-    if single and imgui.is_item_deactivated_after_edit():
+    if slider_deactivated:
         snap = ed.panel_before.pop(("ref", scope[0].uid), None)
         if snap is not None:
             ed.commit_ref_style(scope[0], snap)
-    imgui.same_line()
+    imgui.same_line(spacing=u(6))
+    imgui.align_text_to_frame_padding()
+    imgui.text(f"{(scope[0].opacity if scope else 0.5):.2f}")
+    imgui.same_line(spacing=u(10))
     if imgui.button("覆盖:最上层" if (scope and scope[0].top)
-                    else "覆盖:可遮挡", u(120), u(28)):
+                    else "覆盖:可遮挡", u(124), frame_h):
         if single:
             r0 = scope[0]
 
@@ -246,7 +271,8 @@ def system_save_dialog(title, current=""):
 
 def draw_cp_panel(ed):
     """左上：检查点按穿越序列表（spec §6）——选中同步 / ▲▼ 调序。"""
-    y = getattr(ed, "_menu_h", u(24)) + u(38)
+    # 跟随工具栏实际高度让位（4K 下工具栏自适应变高，旧 u(38) 会压住文字）
+    y = getattr(ed, "_menu_h", u(24)) + getattr(ed, "_refbar_h", u(38)) + u(4)
     imgui.set_next_window_position(0, y)
     imgui.set_next_window_size(u(300), u(300))
     imgui.begin("检查点",
@@ -291,7 +317,8 @@ def draw_cp_panel(ed):
 
 def draw_sel_panel(ed):
     """左下：选中物体信息（spec §6）。"""
-    imgui.set_next_window_position(0, getattr(ed, "_menu_h", u(24)) + u(346))
+    imgui.set_next_window_position(0, getattr(ed, "_menu_h", u(24))
+                                   + getattr(ed, "_refbar_h", u(38)) + u(312))
     imgui.set_next_window_size(u(300), u(340))
     imgui.begin("选中物体",
                 flags=imgui.WINDOW_NO_MOVE | imgui.WINDOW_NO_RESIZE)
@@ -561,7 +588,8 @@ def draw_object_bar(ed):
     """右侧物件栏（spec §6）：生成器/基础模型/检查点三分区。"""
     io = imgui.get_io()
     imgui.set_next_window_position(io.display_size.x - u(260),
-                                   getattr(ed, "_menu_h", u(24)) + u(38))
+                                   getattr(ed, "_menu_h", u(24))
+                                   + getattr(ed, "_refbar_h", u(38)) + u(4))
     imgui.set_next_window_size(u(260), io.display_size.y - u(52))
     imgui.begin("物件栏", flags=imgui.WINDOW_NO_MOVE | imgui.WINDOW_NO_RESIZE)
     # 两个 pyimgui 2.0 陷阱（实测返回形态）：
