@@ -38,7 +38,18 @@ ICON_H = 30       # 回退图标按钮高（与行内小按钮同高）
 
 _MISSING = object()   # 「无回退参考」哨兵（参考值可为 0.0/False，不能拿 None 当缺省）
 
-_MISSING = object()   # 「无回退参考」哨兵（参考值可为 0.0/False，不能拿 None 当缺省）
+
+def _center_current_window():
+    """在 begin() 内调用：按窗口真实尺寸在视口内水平/垂直居中（rc_setup 同手法）。
+
+    每帧以 ALWAYS 覆盖 imgui.ini 记忆的旧 Pos，保证列表态/编辑态切换及
+    重新进入时都稳定居中，不会被拉回左上角。
+    """
+    io = imgui.get_io()
+    w, h = imgui.get_window_size()
+    x = max(0.0, (io.display_size.x - w) / 2.0)
+    y = max(0.0, (io.display_size.y - h) / 2.0)
+    imgui.set_window_position(x, y, imgui.ALWAYS)
 
 def _revert_icon(default, cur):
     """「回退」图标按钮：紧贴参数值右侧，invisible_button 承接点击 + draw
@@ -174,13 +185,13 @@ class DroneParamsScreen(Screen):
 
     # ---- 列表态 ----
     def _render_list(self):
-        imgui.set_next_window_position(u(30), u(30))
         io = imgui.get_io()
         # 高度必须固定为视口可用高度（上 30 + 下 30 边距）：0=自适应时 imgui
         # 把窗口钳到视口高减安全边距，顶部又偏移 30 → 底部永远压出屏幕外；
         # 固定高度后 imgui 自动为溢出内容出滚动条（一期参数窗口同做法）
         imgui.set_next_window_size(u(620), io.display_size[1] - u(60))
         imgui.begin("无人机参数", flags=imgui.WINDOW_NO_COLLAPSE)
+        _center_current_window()
         imgui.separator()
         avail = imgui.get_content_region_available_width()
         for pid in self._ids:
@@ -359,11 +370,11 @@ class DroneParamsScreen(Screen):
         self._persist()
 
     def _render_edit(self):
-        imgui.set_next_window_position(u(30), u(30))
         io = imgui.get_io()
         # 高度固定理由同列表态：0=自适应会把底部按钮压出屏幕外
         imgui.set_next_window_size(u(620), io.display_size[1] - u(60))
         imgui.begin("无人机参数", flags=imgui.WINDOW_NO_COLLAPSE)
+        _center_current_window()
         # 内容区滚动 + 底条固定：表单与转换/地面站按钮在子区域内随滚轮滚动；
         # 保存/返回留在外层，不随滚轮移动（用户裁定：底部操作区常驻可达）
         imgui.begin_child("参数区", height=-u(EDIT_FOOTER_H))
